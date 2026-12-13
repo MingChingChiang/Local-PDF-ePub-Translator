@@ -301,3 +301,39 @@ def make_backend(cfg: dict) -> BaseBackend:
             system_prompt=cfg.get("system_prompt", ""),
         )
     raise FatalTranslationError(f"未知的翻譯服務：{service}")
+
+
+def list_models(base_url: str, api_key: str = "", session=None, timeout: float = 15) -> list[str]:
+    """OpenAI 相容端點的 GET /models。回傳排序後的模型 id；失敗拋 TranslationError（訊息給人看）。"""
+    base = re.sub(r"/chat/completions$", "", (base_url or "").strip().rstrip("/"))
+    if not base:
+        raise TranslationError("請先填 API Base URL")
+    h = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    sess = session or requests
+    try:
+        r = sess.get(f"{base}/models", headers=h, timeout=timeout)
+    except requests.RequestException:
+        raise TranslationError(f"無法連線 {base}：請確認 Base URL 正確、網路可用")
+    if r.status_code in (401, 403):
+        raise TranslationError("金鑰無效或沒有權限（HTTP %d）。請確認這個端點的 API Key" % r.status_code)
+    if r.status_code == 404:
+        raise TranslationError("這個端點沒有提供模型清單，請在「自訂…」手動輸入模型名稱")
+    if r.status_code >= 400:
+        raise TranslationError(f"HTTP {r.status_code}：{r.text[:150]}")
+    try:
+        data = r.json()
+    except ValueError:
+        raise TranslationError("回應不是 JSON，這個網址可能不是 OpenAI 相容的 API")
+    items = data if isinstance(data, list) else (data.get("data") or data.get("models") or [])
+    ids = set()
+    for m in items:
+        mid = m.get("id") or m.get("name") if isinstance(m, dict) else m
+        if not isinstance(mid, str) or not mid:
+            continue
+        # Gemini 回傳 "models/gemini-…"，聊天端點用不帶前綴的名稱
+        mid = mid.removeprefix("models/")
+        # 嵌入模型不能拿來翻譯
+        if "embed" in mid.lower():
+            continue
+        ids.add(mid)
+    return sorted(ids)

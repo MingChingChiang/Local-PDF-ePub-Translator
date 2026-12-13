@@ -26,6 +26,58 @@ function syncBaseUrlPair() {
   if (!custom) inp.value = sel.value;
 }
 
+/* ---------- 模型清單（與擴充功能相同：從端點的 /models 抓，可重新整理） ----------
+   每個端點各記一份清單；清單中沒有的模型可選「自訂…」自己輸入。 */
+let modelLists = {};
+
+function normBase(u) {
+  return (u || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "").toLowerCase();
+}
+
+function renderModelOptions(selected) {
+  const sel = $("modelPreset"), inp = $("model");
+  const want = selected ?? inp.value.trim();
+  const names = [...new Set([...(modelLists[normBase($("baseUrl").value)] || []), want].filter(Boolean))].sort();
+  sel.innerHTML = "";
+  for (const n of names) sel.add(new Option(n, n));
+  sel.add(new Option("自訂…（手動輸入）", CUSTOM));
+  sel.value = want && names.includes(want) ? want : CUSTOM;
+  inp.value = want;
+  syncModelPair();
+}
+
+function syncModelPair() {
+  const sel = $("modelPreset"), inp = $("model");
+  const custom = sel.value === CUSTOM;
+  inp.hidden = !custom;
+  if (!custom) inp.value = sel.value;
+}
+
+async function refreshModels() {
+  const msg = $("modelsMsg"), btn = $("refreshModels");
+  msg.textContent = "　讀取中…"; msg.style.color = "";
+  btn.disabled = true;
+  try {
+    const r = await api("/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // 用畫面上的即時值，還沒按儲存也能抓；金鑰欄留空＝用這個端點已存的金鑰
+      body: JSON.stringify({ base_url: $("baseUrl").value.trim(), api_key: $("apiKey").value.trim() }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+    modelLists[normBase($("baseUrl").value)] = d.models;
+    renderModelOptions();
+    msg.textContent = d.models.length ? `　找到 ${d.models.length} 個模型` : "　端點沒有列出模型，請選「自訂…」輸入";
+    msg.style.color = d.models.length ? "var(--ok)" : "";
+  } catch (e) {
+    msg.textContent = "　⚠ " + (e.message || e);
+    msg.style.color = "var(--err)";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // 兩種服務各有適用情境，使用者自己決定；這裡只說明取捨與建議速率。
 const SERVICE_INFO = {
   "google-free": {
@@ -71,7 +123,7 @@ async function loadConfig() {
   if (!r.ok) return;
   const c = await r.json();
   $("service").value = c.service || "google-free";
-  $("model").value = c.model || "";
+  modelLists = c.model_lists || {};
   $("rpm").value = c.rpm ?? 0;
   $("targetLang").value = c.target_lang || "zh-TW";
   $("outDir").textContent = "輸出位置：" + (c.output_dir || "");
@@ -84,6 +136,8 @@ async function loadConfig() {
   $("baseUrlPreset").value = opts.includes(url) && url ? url : CUSTOM;
   $("baseUrl").value = url;
   syncBaseUrlPair();
+  renderModelOptions(c.model || "");
+  $("modelsMsg").textContent = "";
   applyServiceVisibility();
 
   $("apiKey").value = "";
@@ -231,7 +285,18 @@ $("service").addEventListener("change", () => {
   applyServiceVisibility();
   suggestRpmForService();
 });
-$("baseUrlPreset").addEventListener("change", () => { syncBaseUrlPair(); loadKeyHint(); });
+$("baseUrlPreset").addEventListener("change", () => {
+  syncBaseUrlPair(); loadKeyHint(); $("modelsMsg").textContent = "";
+  // 換端點：原本選的模型若不在新端點的清單裡就清掉，避免拿別家的模型名稱去呼叫
+  const cur = $("model").value.trim();
+  renderModelOptions((modelLists[normBase($("baseUrl").value)] || []).includes(cur) ? cur : "");
+});
+$("baseUrl").addEventListener("change", () => { loadKeyHint(); renderModelOptions(); });
+$("modelPreset").addEventListener("change", () => {
+  syncModelPair();
+  if ($("modelPreset").value === CUSTOM) $("model").focus();
+});
+$("refreshModels").addEventListener("click", refreshModels);
 
 async function loadKeyHint() {
   // 切換端點時提示該端點是否已存金鑰

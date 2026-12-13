@@ -72,8 +72,12 @@
       <label for="apiKey">API Key<span class="hint" id="keyHint"></span></label>
       <input id="apiKey" type="password" placeholder="留空＝不送 Authorization">
 
-      <label for="model">模型</label>
-      <input id="model" type="text" placeholder="gemini-3.5-flash">
+      <label for="modelPreset">模型<span class="hint" id="modelsMsg"></span></label>
+      <div class="pick-row">
+        <select id="modelPreset"></select>
+        <button type="button" class="ghost" id="refreshModels">重新整理模型清單</button>
+      </div>
+      <input id="model" type="text" placeholder="gemini-3.5-flash" hidden>
 
     </div>
 

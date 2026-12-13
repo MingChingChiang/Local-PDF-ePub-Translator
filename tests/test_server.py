@@ -105,6 +105,55 @@ with zipfile.ZipFile(st["output"]) as z:
 print("8. 未知路徑 404")
 check("404", req("/api/nope")[0], 404)
 
+print("9. 重新整理模型清單（GET /models）")
+import http.server
+SECRET = "sk-test-not-real-123"
+seen_auth = []
+class ModelsStub(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        seen_auth.append(self.headers.get("Authorization"))
+        if self.path == "/v1/models":
+            if self.headers.get("Authorization") != f"Bearer {SECRET}":
+                self.send_response(401); self.end_headers(); return
+            body = json.dumps({"data": [{"id": "models/gemini-b"}, {"id": "gpt-a"},
+                                        {"id": "text-embedding-3"}, {"id": "gpt-a"}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.end_headers(); self.wfile.write(body); return
+        self.send_response(404); self.end_headers()
+stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ModelsStub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+STUB = f"http://127.0.0.1:{stub.server_port}/v1"
+
+def models(body):
+    st, b = req("/api/models", json.dumps(body).encode())
+    return st, json.loads(b or b"{}"), b
+st, d, rawb = models({"base_url": STUB, "api_key": SECRET})
+check("帶金鑰抓得到", st, 200)
+check("去重、排序、去掉 models/ 前綴、排除嵌入模型", d.get("models"), ["gemini-b", "gpt-a"])
+check("回應不含金鑰", SECRET.encode() in rawb, False)
+st, d, _ = models({"base_url": STUB, "api_key": ""})
+check("沒金鑰 → 401 轉成看得懂的訊息", (st, "金鑰無效" in d.get("error", "")), (502, True))
+# 先存金鑰，再用空白金鑰欄抓 → 應沿用已存的
+req("/api/config", json.dumps({"service": "openai-compatible", "base_url": STUB + "/",
+                               "api_key": SECRET}).encode())
+st, d, _ = models({"base_url": STUB, "api_key": ""})
+check("金鑰欄留空 → 沿用這個端點已存的金鑰", (st, d.get("models")), (200, ["gemini-b", "gpt-a"]))
+st, d, _ = models({"base_url": f"http://127.0.0.1:{stub.server_port}/other"})
+check("端點沒有 /models → 提示手動輸入", (st, "手動輸入" in d.get("error", "")), (502, True))
+st, d, _ = models({"base_url": "http://127.0.0.1:9/v1"})
+check("連不上 → 提示檢查 Base URL", (st, "無法連線" in d.get("error", "")), (502, True))
+st, d, _ = models({"base_url": ""})
+check("沒填 Base URL", (st, "Base URL" in d.get("error", "")), (502, True))
+st, b = req("/api/config")
+c = json.loads(b)
+check("清單記在設定裡，下次開設定頁不必重抓",
+      c.get("model_lists", {}).get(STUB.lower()), ["gemini-b", "gpt-a"])
+check("清單檔不含金鑰",
+      SECRET in (S.cfgmod.CONFIG_DIR / "model-lists.json").read_text(encoding="utf-8"), False)
+check("/api/config 也不回傳金鑰", SECRET.encode() in b, False)
+stub.shutdown()
+
 httpd.shutdown()
 print()
 # --- WKWebView 會送、瀏覽器不會送的請求 ---

@@ -95,6 +95,30 @@ def migrate_legacy() -> bool:
     return True
 
 
+def _model_lists_path() -> Path:
+    return CONFIG_DIR / "model-lists.json"
+
+
+def load_model_lists() -> dict[str, list[str]]:
+    """各端點上次抓到的模型清單（不含金鑰）。"""
+    import json
+    try:
+        d = json.loads(_model_lists_path().read_text(encoding="utf-8"))
+        return {k: [x for x in v if isinstance(x, str)] for k, v in d.items() if isinstance(v, list)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_model_list(base_url: str, models: list[str]) -> None:
+    import json
+    d = load_model_lists()
+    d[normalize_base_url(base_url)] = list(models)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = _model_lists_path().with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(_model_lists_path())
+
+
 def _escape(s: str) -> str:
     return str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 

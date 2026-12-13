@@ -78,3 +78,6 @@ select, input[type=text], input[type=password], input[type=number] {
 [hidden] { display: none !important; }
 
 .small-btn { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+.pick-row { display: flex; gap: 8px; align-items: stretch; }
+.pick-row > select { flex: 1 1 auto; min-width: 0; }
+.pick-row > button { flex: 0 0 auto; white-space: nowrap; }

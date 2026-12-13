@@ -25,7 +25,7 @@ from engine.epub import EpubError, EpubTranslator
 from engine import cache as cachemod
 from engine.cache import CachedBackend, TranslationCache, book_id_for
 from engine.translators import (RateLimitError, TransientError,
-                                TranslationError, make_backend)
+                                TranslationError, list_models, make_backend)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 WORK_DIR = Path.home() / "Documents" / "Document Translator"
@@ -252,6 +252,7 @@ class Handler(BaseHTTPRequestHandler):
                                      "system_prompt")},
                 "rate_limit_waits": [s // 60 for s in cfgmod.waits_seconds(c)],
                 "config_path": str(cfgmod.CONFIG_PATH).replace(str(Path.home()), "~", 1),
+                "model_lists": cfgmod.load_model_lists(),
                 # 不回傳 key 本身，只說有沒有
                 "has_key": bool((c.get("api_keys") or {}).get(base)),
                 "known_endpoints": sorted((c.get("api_keys") or {}).keys()),
@@ -324,6 +325,28 @@ class Handler(BaseHTTPRequestHandler):
             jid = q.get("id", [""])[0]
             _update(jid, cancel=True)
             return self._json(200, {"ok": True})
+
+        if u.path == "/api/models":
+            # 用畫面上的即時值（尚未儲存也能抓）；金鑰欄留空就用該端點已存的金鑰
+            try:
+                incoming = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                return self._json(400, {"error": "bad json"})
+            base = str(incoming.get("base_url") or "").strip()
+            key = str(incoming.get("api_key") or "").strip()
+            if not key:
+                key = (cfgmod.load().get("api_keys") or {}).get(cfgmod.normalize_base_url(base), "")
+            try:
+                models = list_models(base, key)
+            except TranslationError as e:
+                return self._json(502, {"error": str(e)})
+            if models:
+                try:
+                    cfgmod.save_model_list(base, models)
+                except OSError:
+                    pass
+            # 只回傳模型名稱，絕不回傳金鑰
+            return self._json(200, {"models": models})
 
         if u.path == "/api/reveal_config":
             import subprocess
