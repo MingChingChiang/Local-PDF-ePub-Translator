@@ -2,7 +2,8 @@
 # 建立可雙擊的 macOS .app。不需要 Xcode，只需命令列工具。
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
-NAME="Document Translator"
+NAME="Document Translator"          # .app 的檔名，保持 ASCII 比較安全
+DISPLAY_NAME="文件翻譯器"            # Dock 與選單列顯示的名稱
 APP="$SRC/dist/$NAME.app"
 ID="local.document.translator"
 
@@ -12,8 +13,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # ---- 應用程式圖示 ----
 # iconutil 要求 PNG 帶 alpha 通道；sips 由 JPEG 轉出的 PNG 不帶，
 # 所以用 Pillow 轉換。來源缺檔時只是沒有圖示，不該讓建置失敗。
-ICON_SRC="$SRC/APP_ICON.jpeg"
-if [ -f "$ICON_SRC" ] && [ -x "$SRC/.venv/bin/python" ]; then
+# 優先用已經處理好的圖（去白邊、保留圓角與透明度）；
+# 退回未處理的原圖時才需要程式自動裁切。
+ICON_SRC=""
+for cand in "$SRC/image.jpeg" "$SRC/APP_ICON.jpeg"; do
+  [ -f "$cand" ] && { ICON_SRC="$cand"; break; }
+done
+if [ -n "$ICON_SRC" ] && [ -x "$SRC/.venv/bin/python" ]; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"
   mkdir -p "$ICONSET"
   if "$SRC/.venv/bin/python" - "$ICON_SRC" "$ICONSET" <<'PYICON'
@@ -45,7 +51,13 @@ def _trim_margin(im, sat_thresh=40):
     y0 = max(0, min(h - side, cy - side // 2))
     return im.crop((x0, y0, x0 + side, y0 + side))
 
-img = _trim_margin(img)
+# 圖片若已有透明邊（代表圓角與留白都處理過了），直接使用。
+# 這時再裁切反而會切掉 macOS 遮罩需要的透明區域。
+_alpha = img.getchannel("A")
+if _alpha.getextrema()[0] < 10:
+    pass                                  # 已處理好，原樣使用
+else:
+    img = _trim_margin(img)
 
 for sz in (16, 32, 128, 256, 512):
     for scale, suffix in ((1, ""), (2, "@2x")):
@@ -54,7 +66,7 @@ for sz in (16, 32, 128, 256, 512):
 PYICON
   then
     if iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
-      echo "==> 已套用圖示 APP_ICON.jpeg"
+      echo "==> 已套用圖示 $(basename "$ICON_SRC")"
     else
       echo "==> 圖示轉換失敗，略過（app 仍可使用）"
     fi
@@ -68,8 +80,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>$NAME</string>
-  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleName</key><string>$DISPLAY_NAME</string>
+  <key>CFBundleDisplayName</key><string>$DISPLAY_NAME</string>
   <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleExecutable</key><string>launch</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

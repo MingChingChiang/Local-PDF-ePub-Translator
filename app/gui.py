@@ -150,6 +150,7 @@ def main():
     web.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(url)))
 
     win.contentView().addSubview_(web)
+    win.setTitle_(APP_NAME)          # 內容組好後再設一次，否則標題列是空的
     win.makeKeyAndOrderFront_(None)
     app.activateIgnoringOtherApps_(True)
     app.run()
