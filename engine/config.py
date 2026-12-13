@@ -34,8 +34,9 @@ DEFAULTS = {
     "models": {},
 }
 
+# 不提供簡體中文（使用者不需要；PDF 的 Iansui 字型也只適用繁體）
 LANG_LABELS = {
-    "zh-TW": "台灣繁體中文", "zh-CN": "简体中文", "en": "English",
+    "zh-TW": "台灣繁體中文", "en": "English",
     "ja": "日本語", "ko": "한국어", "fr": "Français", "de": "Deutsch",
     "es": "Español",
 }
@@ -140,7 +141,13 @@ def load() -> dict:
         except (tomllib.TOMLDecodeError, OSError) as e:
             # 設定壞掉不該讓 app 開不起來
             print(f"[設定] 讀取失敗，改用預設值：{e}")
+    cfg["target_lang"] = normalize_lang(cfg.get("target_lang"))
     return cfg
+
+
+def normalize_lang(lang) -> str:
+    """不支援的目標語言（例如舊設定裡的簡體中文）一律改回台灣繁體中文。"""
+    return lang if lang in LANG_LABELS else "zh-TW"
 
 
 def save(cfg: dict) -> None:

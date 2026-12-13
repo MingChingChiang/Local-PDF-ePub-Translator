@@ -156,6 +156,17 @@ check("清單檔不含金鑰",
 check("/api/config 也不回傳金鑰", SECRET.encode() in b, False)
 stub.shutdown()
 
+print("\n10b. 不提供簡體中文")
+from engine import config as _cfg
+st, body = req("/api/config", json.dumps({"target_lang": "zh-CN"}).encode(), method="POST")
+check("送出簡體中文會改存成台灣繁體中文", _cfg.load()["target_lang"], "zh-TW")
+_cfg.CONFIG_PATH.write_text(_cfg.CONFIG_PATH.read_text().replace('target_lang = "zh-TW"', 'target_lang = "zh-CN"'))
+check("舊設定檔裡的簡體中文讀出來是台灣繁體中文", _cfg.load()["target_lang"], "zh-TW")
+check("語言選單沒有簡體中文", "zh-CN" in (ROOT / "ui" / "index.html").read_text(), False)
+check("其他語言照常可選", (req("/api/config", json.dumps({"target_lang": "ja"}).encode(), method="POST")[0], _cfg.load()["target_lang"]), (200, "ja"))
+req("/api/config", json.dumps({"target_lang": "zh-TW"}).encode(), method="POST")
+
+
 httpd.shutdown()
 print()
 # --- WKWebView 會送、瀏覽器不會送的請求 ---

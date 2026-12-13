@@ -128,7 +128,7 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
   BabelDOC 的排版核心只接受它內建的字型，所以做法是：先用它內建的 LXGW 文楷 TC 排版
   （script 模式，譯文全部同一套字型），寫好 PDF 後再把內嵌字型的字形逐字換成 Iansui
   （`engine/pdf_font.py`）。兩者都源自 Klee One，字寬相同，位置不會跑掉；
-  Iansui 沒有的罕用字保留文楷字形。字型檔隨 app 附在 `engine/fonts/`。簡體中文不套用。
+  Iansui 沒有的罕用字保留文楷字形。字型檔隨 app 附在 `engine/fonts/`。
 
 ## 授權備註
 

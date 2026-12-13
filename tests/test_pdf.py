@@ -167,14 +167,6 @@ check("BabelDOC 沒寫進使用者的 ~/.cache",
       not (pathlib.Path.home() / ".cache" / "babeldoc" / "working").exists()
       or not any((pathlib.Path.home() / ".cache" / "babeldoc" / "working").glob("paper*")))
 
-print("1b. 簡體中文不套用 Iansui（Iansui 是繁體字型）")
-jobcn, _ = run_job(make_pdf(TMP / "paper-cn.pdf", 1), {**CFG, "target_lang": "zh-CN"})
-check("簡體工作完成", jobcn["state"] == "done", jobcn.get("error") or "")
-if jobcn.get("output_mono"):
-    fonts = [f[3] for f in pymupdf.open(jobcn["output_mono"])[0].get_fonts()]
-    check("簡體輸出沒有 Iansui", not any("Iansui" in f for f in fonts), str(fonts))
-    check("簡體完成訊息不提 Iansui", "Iansui" not in jobcn.get("message", ""))
-
 print("2. 同名再翻一次 → 不覆蓋舊檔")
 job2, _ = run_job(PDF)
 check("第二份檔名加 (1)", pathlib.Path(job2.get("output") or "").name == "paper.bilingual(1).pdf",

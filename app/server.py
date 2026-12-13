@@ -474,6 +474,7 @@ class Handler(BaseHTTPRequestHandler):
                       "system_prompt"):
                 if k in incoming:
                     c[k] = str(incoming[k])
+            c["target_lang"] = cfgmod.normalize_lang(c.get("target_lang"))
             for k in ("rpm", "batch_size"):
                 if k in incoming:
                     try:
