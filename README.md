@@ -11,6 +11,11 @@
 > Choose the free Google Translate endpoint or any OpenAI-compatible API with your own key.
 > PDF layout is preserved via [BabelDOC](https://github.com/funstory-ai/BabelDOC).
 > Licensed under AGPL-3.0.
+>
+> **All code, tests and documentation in this repository were written by
+> [Claude Code](https://claude.com/claude-code) (Anthropic's Claude).** The repository owner
+> described what the app should do, made the decisions, and tested it with their own API key.
+> See [How this project was made](#這個專案怎麼做出來的).
 
 | 格式 | 輸出 |
 |---|---|
@@ -122,6 +127,22 @@ tests/      測試（全部使用本機假 API，不連真實翻譯服務）
 - 商店購買的 DRM ePub 無法處理。
 - 掃描版 PDF、純圖片書無法翻譯（沒有 OCR）。
 - Google 免費端點是非官方的，長文件建議改用 API。
+
+## 這個專案怎麼做出來的
+
+**這個 app 的程式碼、測試與文件，全部由 [Claude Code](https://claude.com/claude-code)
+（Anthropic 的 AI 模型 Claude）撰寫。**
+
+專案擁有者沒有寫程式，負責的是：
+
+- 提出需求：要翻譯哪些格式、輸出長什麼樣子、介面要有哪些功能；
+- 做決定：例如手動選擇翻譯服務、PDF 譯文固定用 Iansui 字型、不提供簡體中文、以 AGPL-3.0 公開；
+- 用自己的 API 金鑰實際翻譯文件，回報結果與問題。
+
+Claude 負責其餘所有工作：架構設計、程式撰寫、除錯、自動化測試、打包成 macOS app，以及這份文件。
+git 歷史裡每個 commit 都附有 `Co-Authored-By: Claude` 標記。
+
+App 圖示由專案擁有者以 Google Gemini 生成。
 
 ## 授權
 
