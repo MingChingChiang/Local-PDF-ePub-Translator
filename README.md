@@ -111,7 +111,7 @@ tests/      測試（全部使用本機假 API，不連真實翻譯服務）
 測試不會讀寫你真正的設定、快取或 PDF 引擎資料夾：它們用 `DT_CONFIG_DIR`、`DT_CACHE_DIR`、
 `DT_PDF_ENGINE_HOME` 改到暫存目錄。
 
-圖示來源是 `APP_ICON.jpeg`，`build-app.sh` 會自動轉成 `.icns`，並裁掉外圈留白
+圖示來源是 `APP_ICON.jpeg`（作者以 Google Gemini 生成），`build-app.sh` 會自動轉成 `.icns`，並裁掉外圈留白
 （macOS 會自己套圓角遮罩）。
 
 ## 限制
