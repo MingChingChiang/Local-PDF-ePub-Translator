@@ -1,0 +1,254 @@
+"""本機 HTTP 伺服器：提供介面、接收檔案、回報翻譯進度。
+
+只綁 127.0.0.1，並用隨機 token 驗證，避免同機其他程式打進來。
+只用標準函式庫，不額外引入 web framework。
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import secrets
+import shutil
+import threading
+import traceback
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from engine import config as cfgmod
+from engine.epub import EpubError, EpubTranslator
+from engine.translators import TranslationError, make_backend
+
+UI_DIR = Path(__file__).resolve().parent.parent / "ui"
+WORK_DIR = Path.home() / "Documents" / "Document Translator"
+TOKEN = secrets.token_urlsafe(24)
+
+JOBS: dict[str, dict] = {}
+JOBS_LOCK = threading.Lock()
+
+
+def _new_job() -> str:
+    jid = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        JOBS[jid] = {
+            "id": jid, "state": "pending", "stage": "", "percent": 0.0,
+            "message": "", "output": None, "error": None, "cancel": False,
+            "blocks": 0, "requests": 0, "name": "",
+        }
+    return jid
+
+
+def _update(jid: str, **kw):
+    with JOBS_LOCK:
+        if jid in JOBS:
+            JOBS[jid].update(kw)
+
+
+def _job(jid: str) -> dict | None:
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+        return dict(j) if j else None
+
+
+def run_epub_job(jid: str, src: Path, cfg: dict):
+    try:
+        _update(jid, state="running", stage="準備中", percent=1.0)
+        backend = make_backend(cfgmod.backend_config(cfg))
+
+        def progress(**kw):
+            stage = kw.get("stage")
+            cur, tot = kw.get("current", 0), kw.get("total", 1) or 1
+            if stage == "file":
+                _update(jid, stage=f"翻譯檔案 {cur}/{tot}",
+                        percent=min(99.0, cur / tot * 100),
+                        message=kw.get("name", ""))
+            elif stage == "block":
+                _update(jid, message=f"{kw.get('name','')}：段落 {cur}/{tot}")
+
+        def should_stop():
+            j = _job(jid)
+            return bool(j and j["cancel"])
+
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        out = WORK_DIR / f"{src.stem}.bilingual.epub"
+        n = 1
+        while out.exists():
+            out = WORK_DIR / f"{src.stem}.bilingual({n}).epub"
+            n += 1
+
+        tr = EpubTranslator(backend, batch_size=int(cfg.get("batch_size") or 20),
+                            progress=progress, should_stop=should_stop)
+        stats = tr.translate(src, out)
+        _update(jid, state="done", percent=100.0, stage="完成",
+                output=str(out), blocks=stats.blocks,
+                requests=backend.usage.requests,
+                message=f"{stats.files} 個檔案、{stats.blocks} 個段落")
+    except (EpubError, TranslationError) as e:
+        _update(jid, state="error", error=str(e), stage="失敗")
+    except Exception as e:                      # noqa: BLE001
+        traceback.print_exc()
+        _update(jid, state="error", error=f"未預期的錯誤：{e}", stage="失敗")
+    finally:
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    # ---------- helpers ----------
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # 介面檔案改版後不該讓瀏覽器拿到舊的快取
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, code: int, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(),
+                   "application/json; charset=utf-8")
+
+    def _authed(self, q) -> bool:
+        return (q.get("token", [""])[0] == TOKEN
+                or self.headers.get("X-Token") == TOKEN)
+
+    # ---------- GET ----------
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+
+        if u.path in ("/", "/index.html"):
+            html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+            html = html.replace("__TOKEN__", TOKEN)
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+
+        if u.path in ("/app.js", "/app.css"):
+            f = UI_DIR / u.path.lstrip("/")
+            if f.exists():
+                ctype = ("text/javascript" if f.suffix == ".js" else "text/css")
+                return self._send(200, f.read_bytes(), f"{ctype}; charset=utf-8")
+            return self._json(404, {"error": "not found"})
+
+        if not self._authed(q):
+            return self._json(403, {"error": "bad token"})
+
+        if u.path == "/api/config":
+            c = cfgmod.load()
+            base = cfgmod.normalize_base_url(c.get("base_url", ""))
+            return self._json(200, {
+                **{k: c[k] for k in ("service", "base_url", "model",
+                                     "target_lang", "rpm", "batch_size",
+                                     "system_prompt")},
+                # 不回傳 key 本身，只說有沒有
+                "has_key": bool((c.get("api_keys") or {}).get(base)),
+                "known_endpoints": sorted((c.get("api_keys") or {}).keys()),
+                "output_dir": str(WORK_DIR),
+            })
+
+        if u.path == "/api/job":
+            j = _job(q.get("id", [""])[0])
+            return self._json(200, j) if j else self._json(404, {"error": "no job"})
+
+        if u.path == "/api/reveal":
+            j = _job(q.get("id", [""])[0])
+            if j and j.get("output"):
+                import subprocess
+                subprocess.run(["open", "-R", j["output"]], check=False)
+                return self._json(200, {"ok": True})
+            return self._json(404, {"error": "no output"})
+
+        return self._json(404, {"error": "not found"})
+
+    # ---------- POST ----------
+    def do_POST(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if not self._authed(q):
+            return self._json(403, {"error": "bad token"})
+
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+
+        if u.path == "/api/config":
+            try:
+                incoming = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                return self._json(400, {"error": "bad json"})
+            c = cfgmod.load()
+            for k in ("service", "base_url", "model", "target_lang",
+                      "system_prompt"):
+                if k in incoming:
+                    c[k] = str(incoming[k])
+            for k in ("rpm", "batch_size"):
+                if k in incoming:
+                    try:
+                        c[k] = max(0, int(incoming[k]))
+                    except (TypeError, ValueError):
+                        pass
+            # API key 依 Base URL 分開存；空字串＝移除該端點的 key
+            if "api_key" in incoming:
+                base = cfgmod.normalize_base_url(c.get("base_url", ""))
+                keys = dict(c.get("api_keys") or {})
+                val = str(incoming["api_key"]).strip()
+                if base:
+                    if val:
+                        keys[base] = val
+                    else:
+                        keys.pop(base, None)
+                c["api_keys"] = keys
+            try:
+                cfgmod.save(c)
+            except OSError as e:
+                return self._json(500, {"error": f"儲存失敗：{e}"})
+            return self._json(200, {"ok": True})
+
+        if u.path == "/api/cancel":
+            jid = q.get("id", [""])[0]
+            _update(jid, cancel=True)
+            return self._json(200, {"ok": True})
+
+        if u.path == "/api/translate":
+            name = q.get("name", ["book.epub"])[0]
+            safe = Path(name).name or "book.epub"
+            if not safe.lower().endswith(".epub"):
+                return self._json(400, {"error": "目前只支援 .epub（PDF 製作中）"})
+            if not raw:
+                return self._json(400, {"error": "沒有收到檔案內容"})
+
+            tmp = WORK_DIR / ".incoming" / uuid.uuid4().hex
+            tmp.mkdir(parents=True, exist_ok=True)
+            src = tmp / safe
+            src.write_bytes(raw)
+
+            jid = _new_job()
+            _update(jid, name=safe)
+            threading.Thread(target=run_epub_job,
+                             args=(jid, src, cfgmod.load()),
+                             daemon=True).start()
+            return self._json(200, {"id": jid})
+
+        return self._json(404, {"error": "not found"})
+
+
+def serve(port: int = 0):
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return httpd, httpd.server_address[1]
+
+
+if __name__ == "__main__":
+    mimetypes.init()
+    httpd, port = serve(0)
+    print(f"http://127.0.0.1:{port}/?token={TOKEN}", flush=True)
+    httpd.serve_forever()

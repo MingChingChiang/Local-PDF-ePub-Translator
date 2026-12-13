@@ -1,0 +1,72 @@
+# 文件翻譯器（Document Translator）
+
+把排版好的文件翻譯成雙語對照版本。macOS app，雙擊啟動。
+
+| 格式 | 狀態 | 翻譯服務 |
+|---|---|---|
+| **ePub** | ✅ 可用 | Google 免費端點／任何 OpenAI 相容 API |
+| **PDF** | 🚧 製作中 | 同上（保留原始排版） |
+
+## 安裝
+
+```bash
+./setup.sh      # 建立隔離的 Python 環境（需要 uv）
+./build-app.sh  # 產生 dist/Document Translator.app
+```
+
+要放進應用程式資料夾：
+
+```bash
+cp -R "dist/Document Translator.app" /Applications/
+```
+
+## 使用
+
+雙擊 app → 瀏覽器開啟介面 → 把 ePub 拖進去。
+輸出在 `~/Documents/Document Translator/`，檔名加上 `.bilingual`。
+
+## 翻譯服務
+
+**Google 翻譯（預設）**：不需金鑰、不花錢。用的是
+`translate_a/single?client=gtx`，與 Local_Translator 擴充功能相同。
+
+**自訂 API**：任何 OpenAI 相容端點（Gemini、Grok、OpenAI、DeepSeek…）。
+設定頁可挑預設或自行輸入 Base URL。
+
+API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金鑰。
+
+## 設定檔
+
+`~/.config/document-translator/config.toml`，權限 `0600`。
+金鑰只存在這裡，不會出現在命令列參數（不會被 `ps` 看到），
+也不會回傳給前端介面。
+
+## 設計重點
+
+- **譯文插在原文下方**，保留原始內容，不是取代
+- **`code`／`pre`／`script` 不翻譯**
+- **巢狀元素不重複翻譯**（`<p>` 裡的 `<em>` 只算一次）
+- **單一批次失敗不會毀掉整本書**，標記後繼續
+- **DRM 保護的 ePub** 會明確拒絕並說明原因
+- 重新打包時 `mimetype` 置首且不壓縮（ePub 規格要求）
+
+## 限制
+
+- 商店購買的 DRM ePub 無法處理
+- 純圖片書（無文字層）無法翻譯
+- Google 免費端點是非官方的，可能隨時失效或擋量；
+  長文件建議設定 RPM 或改用 API
+
+## 測試
+
+```bash
+.venv/bin/python tests/test_translators.py   # 後端 9 項
+.venv/bin/python tests/test_epub.py          # ePub 21 項
+.venv/bin/python tests/test_server.py        # 伺服器 18 項
+```
+
+## 授權備註
+
+PDF 功能將使用 [pdf2zh-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next)
+／[BabelDOC](https://github.com/funstory-ai/BabelDOC)，兩者皆為 **AGPL-3.0**。
+自用無妨；若要對外散布此 app，需遵守同樣的授權條款。

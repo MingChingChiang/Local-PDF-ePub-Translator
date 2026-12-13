@@ -1,0 +1,75 @@
+:root {
+  --bg: #f6f6f7; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73;
+  --line: #d8d8dc; --accent: #0071e3; --err: #c0392b; --ok: #1a7f37;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#1c1c1e; --card:#2c2c2e; --fg:#f5f5f7; --muted:#98989d;
+          --line:#3a3a3c; --accent:#0a84ff; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.6 -apple-system, "Helvetica Neue", "PingFang TC", sans-serif;
+}
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 20px; border-bottom: 1px solid var(--line);
+  background: var(--card); position: sticky; top: 0;
+}
+h1 { font-size: 16px; margin: 0; font-weight: 600; }
+main { max-width: 640px; margin: 0 auto; padding: 24px 20px 40px; }
+section { margin-bottom: 18px; }
+
+#dropzone {
+  background: var(--card); border: 2px dashed var(--line); border-radius: 14px;
+  padding: 48px 24px; text-align: center; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+#dropzone:hover, #dropzone:focus-visible, #dropzone.over {
+  border-color: var(--accent); outline: none;
+}
+#dropzone.over { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.dz-icon { font-size: 40px; }
+.dz-main { font-weight: 600; margin: 10px 0 4px; }
+.dz-sub, .dz-note { color: var(--muted); margin: 2px 0; font-size: 13px; }
+.dz-note { font-size: 12px; opacity: .8; }
+
+#jobCard, #resultCard, #errorCard {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 18px;
+}
+.job-head { display: flex; justify-content: space-between; align-items: center; }
+.bar { height: 8px; background: var(--line); border-radius: 99px;
+       overflow: hidden; margin: 14px 0 8px; }
+#barFill { height: 100%; width: 0; background: var(--accent);
+           border-radius: 99px; transition: width .3s; }
+.muted { color: var(--muted); margin: 4px 0; }
+.small { font-size: 12px; }
+.err { color: var(--err); font-weight: 500; margin: 0 0 12px; }
+.row { display: flex; gap: 8px; margin-top: 12px; }
+.row.end { justify-content: flex-end; }
+
+button {
+  font: inherit; padding: 7px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent; background: var(--accent); color: #fff;
+}
+button.ghost { background: transparent; border-color: var(--line); color: var(--fg); }
+button.danger { color: var(--err); }
+button:hover { filter: brightness(1.07); }
+
+dialog {
+  border: none; border-radius: 14px; padding: 22px; width: min(460px, 92vw);
+  background: var(--card); color: var(--fg);
+}
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog h2 { margin: 0 0 14px; font-size: 16px; }
+label { display: block; margin: 12px 0 4px; font-weight: 500; font-size: 13px; }
+.hint { font-weight: 400; color: var(--muted); margin-left: 6px; font-size: 12px; }
+select, input[type=text], input[type=password], input[type=number] {
+  width: 100%; padding: 7px 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit;
+}
+
+/* [hidden] 預設是 display:none，但其他規則的 display 會蓋過它。
+   明確標 important，確保隱藏一定生效。 */
+[hidden] { display: none !important; }
