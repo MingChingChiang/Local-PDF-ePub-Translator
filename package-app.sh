@@ -69,7 +69,14 @@ LAUNCH
 chmod +x "$APP/Contents/MacOS/launch"
 
 # 6. Finder 顯示中文名稱（檔名維持 ASCII）
-/usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$APP/Contents/Info.plist"
+# Finder 只有在「檔名 = Info.plist 的 CFBundleDisplayName」時才會套用在地化名稱，
+# 否則會當成使用者自己改過名而顯示檔名。所以 Info.plist 放英文（與檔名相同），
+# 中文只放在 lproj 裡。
+PL="$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $NAME" "$PL"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $NAME" "$PL"
+/usr/libexec/PlistBuddy -c "Add :CFBundleDevelopmentRegion string en" "$PL"
+/usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$PL"
 for lp in zh-Hant zh_TW; do
   mkdir -p "$RES/$lp.lproj"
   printf 'CFBundleName = "%s";\nCFBundleDisplayName = "%s";\n' "$DISPLAY_NAME" "$DISPLAY_NAME" \
