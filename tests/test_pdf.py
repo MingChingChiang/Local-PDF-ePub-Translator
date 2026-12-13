@@ -124,6 +124,9 @@ if dual.exists() and mono.exists():
              for s in l["spans"] if any("\u4e00" <= c <= "\u9fff" for c in s["text"])]
     bad = sorted({s["font"] for s in spans if "Iansui" not in s["font"]})
     check("譯文字型是 Iansui（含粗體標題）", spans and not bad, f"其他字型：{bad}")
+    check("完成訊息說明譯文字型是 Iansui，並提到改用文楷的字",
+          job.get("font") == "ok" and "譯文字型：Iansui" in job.get("message", "")
+          and "文楷" in job.get("message", ""), job.get("message", ""))
     check("頁面內嵌了 Iansui", any("Iansui" in f[3] for f in m[0].get_fonts()),
           str([f[3] for f in m[0].get_fonts()]))
     title = [s for s in spans if "Chapter" in s["text"]]
@@ -170,6 +173,7 @@ check("簡體工作完成", jobcn["state"] == "done", jobcn.get("error") or "")
 if jobcn.get("output_mono"):
     fonts = [f[3] for f in pymupdf.open(jobcn["output_mono"])[0].get_fonts()]
     check("簡體輸出沒有 Iansui", not any("Iansui" in f for f in fonts), str(fonts))
+    check("簡體完成訊息不提 Iansui", "Iansui" not in jobcn.get("message", ""))
 
 print("2. 同名再翻一次 → 不覆蓋舊檔")
 job2, _ = run_job(PDF)
@@ -226,5 +230,14 @@ check("檔案選擇視窗使用同一份清單", "setAllowedFileTypes_(list(srv.
 stub.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print()
+print("8. 內嵌字型的字形編號對不上原檔 → 不硬換（完成訊息會說明沒能套用）")
+from engine import pdf_font
+sw = pdf_font.GlyphSwapper(pdf_font.BUNDLED, pathlib.Path(os.environ["DT_PDF_ENGINE_HOME"])
+                           / ".cache" / "babeldoc" / "fonts" / pdf_font.SOURCE_FONT_FILE)
+try:
+    sw.swap_font_bytes(pdf_font.BUNDLED.read_bytes()); check("對不上時拒絕替換", False)
+except ValueError:
+    check("對不上時拒絕替換", True)
+
 print("全部通過 ✅" if not fails else f"有 {len(fails)} 項失敗 ❌")
 sys.exit(1 if fails else 0)

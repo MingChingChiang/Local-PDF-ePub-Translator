@@ -120,7 +120,7 @@ class GlyphSwapper:
         order = emb.getGlyphOrder()
         if len(order) != self.src_glyph_count:
             # 子集化時重新編號了，字形編號對不上原檔：不冒險，整個不換
-            return data, 0, 0
+            raise ValueError(f"內嵌字型有 {len(order)} 個字形，原檔 {self.src_glyph_count} 個，對不上")
         glyf, hmtx = emb["glyf"], emb["hmtx"]
         swapped = kept = 0
         for gid, name in enumerate(order):

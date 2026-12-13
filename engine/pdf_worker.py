@@ -199,20 +199,26 @@ def main() -> None:
         watermark_output_mode=WatermarkOutputMode.NoWatermark,
     )
 
-    def apply_iansui(paths):
+    def apply_iansui(paths) -> dict:
+        """回傳給 server 顯示：ok＝換好了（kept＝Iansui 沒有、用文楷的字數）；
+        none＝輸出裡沒有要換的字（例如全部段落都沒翻成）；failed＝換失敗、維持文楷。"""
         emit(type="stage", text="套用 Iansui 字型", percent=99)
         from babeldoc.const import get_cache_file_path
         try:
             swapper = pdf_font.GlyphSwapper(
                 font_src, get_cache_file_path(pdf_font.SOURCE_FONT_FILE, "fonts"))
+            swapped = kept = 0
             for p in paths:
                 if p:
                     st = swapper.apply(Path(p))
                     print(f"Iansui：{Path(p).name} 換了 {st['swapped']} 個字形，"
                           f"{st['kept']} 個 Iansui 沒有、保留原字形", file=sys.stderr)
+                    swapped, kept = max(swapped, st["swapped"]), max(kept, st["kept"])
+            return {"status": "ok" if swapped else "none", "kept": kept}
         except Exception as e:                               # noqa: BLE001
             # 換字型失敗不該讓整份翻譯作廢：保留 BabelDOC 原本的輸出（LXGW 文楷）
             print(f"套用 Iansui 失敗，保留原字型：{type(e).__name__}: {e}", file=sys.stderr)
+            return {"status": "failed", "error": f"{type(e).__name__}: {e}"}
 
     async def run():
         async for ev in async_translate(cfg):
@@ -232,9 +238,8 @@ def main() -> None:
                 r = ev["translate_result"]
                 dual = str(getattr(r, "dual_pdf_path", "") or "")
                 mono = str(getattr(r, "mono_pdf_path", "") or "")
-                if use_iansui:
-                    apply_iansui([dual, mono])
-                emit(type="done", dual=dual, mono=mono,
+                font = apply_iansui([dual, mono]) if use_iansui else None
+                emit(type="done", dual=dual, mono=mono, font=font,
                      paragraphs=stats["paragraphs"], failed=stats["failed"],
                      hits=backend.hits, requests=raw.usage.requests)
                 # BabelDOC 在 finish 之後不會自己結束串流（pdf2zh-next 也是在這裡 break）

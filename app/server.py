@@ -311,12 +311,20 @@ def run_pdf_job(jid: str, src: Path, cfg: dict):
         if result.get("hits"):
             msg += f"，{result['hits']} 段取自快取"
         msg += "。輸出兩份：左右對照（.bilingual.pdf）與純譯文（.translated.pdf）"
+        font = result.get("font") or {}
+        if font.get("status") == "ok":
+            msg += "。譯文字型：Iansui"
+            if font.get("kept"):
+                msg += f"（{font['kept']} 個 Iansui 沒有的字改用相近的文楷）"
+        elif font.get("status") == "failed":
+            msg += "。注意：沒能套用 Iansui 字型，譯文是 LXGW 文楷（詳見 pdf-engine/last-job.log）"
         if failed == 0:
             cache.delete()
             msg += "。已清除這份檔案的翻譯快取"
         else:
             msg += "。保留快取：重新選這份檔案只會補翻失敗的段落"
         _update(jid, state="done", percent=100.0, stage="完成", output=str(dual),
+                font=font.get("status"),
                 output_mono=str(mono) if mono else None,
                 blocks=int(result.get("paragraphs", 0)), failed_blocks=failed,
                 cached=int(result.get("hits", 0)), requests=int(result.get("requests", 0)),
