@@ -173,7 +173,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path in ("/", "/index.html"):
             html = (UI_DIR / "index.html").read_text(encoding="utf-8")
-            html = html.replace("__TOKEN__", TOKEN)
+            # 佔位符必須恰好出現一次。先前用 "__TOKEN__" 同時當變數名稱與值，
+            # replace() 把兩處都換掉，頁面拿到的是 window.<token> = "<token>"，
+            # window.__TOKEN__ 從未被設定，所有 API 請求都帶著 "undefined"。
+            placeholder = '"{{DT_TOKEN}}"'
+            if html.count(placeholder) != 1:
+                return self._json(500, {"error": "index.html 的 token 佔位符數量不對"})
+            html = html.replace(placeholder, json.dumps(TOKEN))
             return self._send(200, html.encode(), "text/html; charset=utf-8")
 
         if u.path in ("/app.js", "/app.css"):

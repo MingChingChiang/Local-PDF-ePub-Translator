@@ -77,9 +77,12 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
 ## 測試
 
 ```bash
-.venv/bin/python tests/test_translators.py   # 後端 9 項
-.venv/bin/python tests/test_epub.py          # ePub 21 項
-.venv/bin/python tests/test_server.py        # 伺服器 18 項
+.venv/bin/python tests/test_translators.py   # 翻譯後端
+.venv/bin/python tests/test_epub.py          # ePub 引擎
+.venv/bin/python tests/test_epub_edge.py     # 行內 code、表格、錯誤處理
+.venv/bin/python tests/test_resilience.py    # 限流冷卻、取消、快取
+.venv/bin/python tests/test_server.py        # 本機伺服器
+.venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑頁面
 ```
 
 ## 授權備註

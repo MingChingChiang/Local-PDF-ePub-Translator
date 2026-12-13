@@ -1,5 +1,7 @@
 "use strict";
-const TOKEN = window.__TOKEN__;
+const TOKEN = window.DT_TOKEN ||
+  new URLSearchParams(location.search).get("token") || "";
+if (!TOKEN) console.error("沒有取得 token：API 請求會被拒絕");
 const $ = (id) => document.getElementById(id);
 const CUSTOM = "__custom__";
 let pollTimer = null;
