@@ -10,6 +10,7 @@ import mimetypes
 import secrets
 import shutil
 import threading
+import time
 import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine import config as cfgmod
 from engine.epub import EpubError, EpubTranslator
-from engine.cache import CachedBackend, TranslationCache
+from engine import cache as cachemod
+from engine.cache import CachedBackend, TranslationCache, book_id_for
 from engine.translators import (RateLimitError, TransientError,
                                 TranslationError, make_backend)
 
@@ -56,15 +58,48 @@ def _job(jid: str) -> dict | None:
         return dict(j) if j else None
 
 
+# 正在翻譯中的書（月清理不會刪掉它們的快取）
+ACTIVE_BOOKS: set[str] = set()
+_ACTIVE_LOCK = threading.Lock()
+# 測試可注入假的 sleep，不必真的等好幾分鐘
+_SLEEP = None
+
+
+def purge_cache_if_due() -> list[str] | None:
+    """距離上次清理滿 30 天，就刪掉 30 天沒動過的書的快取。"""
+    with _ACTIVE_LOCK:
+        active = set(ACTIVE_BOOKS)
+    try:
+        return cachemod.maybe_purge(active)
+    except OSError as e:
+        print(f"[快取] 清理失敗：{e}")
+        return None
+
+
+def start_maintenance(interval_hours: float = 6) -> None:
+    """app 開著的期間定期檢查是否該清理（app 可能連開好幾週）。"""
+    def loop():
+        while True:
+            purge_cache_if_due()
+            time.sleep(interval_hours * 3600)
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def run_epub_job(jid: str, src: Path, cfg: dict):
+    book_id = None
     try:
         _update(jid, state="running", stage="準備中", percent=1.0)
         raw = make_backend(cfgmod.backend_config(cfg))
-        # 快取：被限流或中途失敗後重跑時，已翻好的段落不再送出請求
-        backend = CachedBackend(raw, TranslationCache(
+        # 快取：一本書一個檔。被限流或中途失敗後重跑時，已翻好的段落不再送出請求
+        book_id = book_id_for(src)
+        with _ACTIVE_LOCK:
+            ACTIVE_BOOKS.add(book_id)
+        cache = TranslationCache(
             service=str(cfg.get("service") or ""),
             target_lang=str(cfg.get("target_lang") or ""),
-            model=str(cfg.get("model") or "")))
+            model=str(cfg.get("model") or ""),
+            book_id=book_id)
+        backend = CachedBackend(raw, cache)
 
         def progress(**kw):
             stage = kw.get("stage")
@@ -93,13 +128,21 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
             n += 1
 
         tr = EpubTranslator(backend, batch_size=int(cfg.get("batch_size") or 20),
-                            progress=progress, should_stop=should_stop)
+                            progress=progress, should_stop=should_stop,
+                            sleep=_SLEEP,
+                            rate_limit_waits=cfgmod.waits_seconds(cfg))
         stats = tr.translate(src, out)
         msg = f"{stats.files} 個檔案、{stats.blocks} 個段落"
         if stats.failed_blocks:
             msg += f"（{stats.failed_blocks} 段未翻譯，維持原文）"
         if backend.hits:
             msg += f"，{backend.hits} 段取自快取"
+        if stats.failed_blocks == 0:
+            # 完整翻完才刪：有失敗段落時保留，重跑只需補翻失敗的部分
+            cache.delete()
+            msg += "。已清除這本書的翻譯快取"
+        else:
+            msg += "。保留快取：重新選這本書只會補翻失敗的段落"
         _update(jid, state="done", percent=100.0, stage="完成",
                 output=str(out), blocks=stats.blocks,
                 failed_blocks=stats.failed_blocks,
@@ -115,6 +158,9 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
         traceback.print_exc()
         _update(jid, state="error", error=f"未預期的錯誤：{e}", stage="失敗")
     finally:
+        if book_id:
+            with _ACTIVE_LOCK:
+                ACTIVE_BOOKS.discard(book_id)
         shutil.rmtree(src.parent, ignore_errors=True)
 
 
@@ -204,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
                 **{k: c[k] for k in ("service", "base_url", "model",
                                      "target_lang", "rpm", "batch_size",
                                      "system_prompt")},
+                "rate_limit_waits": [s // 60 for s in cfgmod.waits_seconds(c)],
+                "config_path": str(cfgmod.CONFIG_PATH).replace(str(Path.home()), "~", 1),
                 # 不回傳 key 本身，只說有沒有
                 "has_key": bool((c.get("api_keys") or {}).get(base)),
                 "known_endpoints": sorted((c.get("api_keys") or {}).keys()),
@@ -250,6 +298,11 @@ class Handler(BaseHTTPRequestHandler):
                         c[k] = max(0, int(incoming[k]))
                     except (TypeError, ValueError):
                         pass
+            if "rate_limit_waits" in incoming:
+                try:
+                    c["rate_limit_waits"] = cfgmod.parse_waits(incoming["rate_limit_waits"])
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)})
             # API key 依 Base URL 分開存；空字串＝移除該端點的 key
             if "api_key" in incoming:
                 base = cfgmod.normalize_base_url(c.get("base_url", ""))
@@ -270,6 +323,13 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/cancel":
             jid = q.get("id", [""])[0]
             _update(jid, cancel=True)
+            return self._json(200, {"ok": True})
+
+        if u.path == "/api/reveal_config":
+            import subprocess
+            target = cfgmod.CONFIG_PATH if cfgmod.CONFIG_PATH.exists() else cfgmod.CONFIG_DIR
+            cfgmod.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["open", "-R", str(target)], check=False)
             return self._json(200, {"ok": True})
 
         if u.path == "/api/translate":

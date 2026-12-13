@@ -150,9 +150,14 @@ class EpubTranslator:
     RATE_LIMIT_WAITS = (60, 120, 300, 600)
     TRANSIENT_WAITS = (5, 15, 45)
 
+    RETRY_AFTER_CAP = 3600          # 服務要求的等待最多採用 60 分鐘
+
     def __init__(self, backend, batch_size: int = 20,
-                 progress=None, should_stop=None, sleep=None):
+                 progress=None, should_stop=None, sleep=None,
+                 rate_limit_waits=None):
         self.backend = backend
+        # 設定頁可調的等待階梯（秒）；沒給就用預設
+        self.rate_limit_waits = tuple(rate_limit_waits or self.RATE_LIMIT_WAITS)
         self.batch_size = batch_size
         self.progress = progress or (lambda **kw: None)
         self.should_stop = should_stop or (lambda: False)
@@ -195,11 +200,19 @@ class EpubTranslator:
                 return out
             except FatalTranslationError:
                 raise                       # 金鑰／網址錯誤：立刻停
-            except RateLimitError:
-                if rl >= len(self.RATE_LIMIT_WAITS):
+            except RateLimitError as e:
+                if rl >= len(self.rate_limit_waits):
                     raise
                 self._slow_down()
-                self._wait(self.RATE_LIMIT_WAITS[rl], "被限流，等待冷卻")
+                ra = getattr(e, "retry_after", None)
+                if ra:
+                    # 服務明確說了要等多久，就照它的（上限 60 分鐘）
+                    wait = int(min(max(ra, 1), self.RETRY_AFTER_CAP))
+                    why = "服務要求等待"
+                else:
+                    wait = self.rate_limit_waits[rl]
+                    why = "被限流，等待冷卻"
+                self._wait(wait, why)
                 rl += 1
             except TransientError:
                 if tr >= len(self.TRANSIENT_WAITS):

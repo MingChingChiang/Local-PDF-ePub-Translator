@@ -110,6 +110,15 @@ def main():
     import mimetypes
     mimetypes.init()
 
+    # 舊版設定搬到 app 專屬資料夾（只做一次；只在 app 啟動時做，測試不會觸發）
+    try:
+        if srv.cfgmod.migrate_legacy():
+            print("[設定] 已搬到", srv.cfgmod.CONFIG_PATH)
+    except OSError as e:
+        print("[設定] 搬移失敗，沿用預設值：", e)
+    # 快取月清理：啟動時檢查一次，之後 app 開著時每 6 小時再檢查
+    srv.start_maintenance()
+
     httpd, port = srv.serve(0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/?token={srv.TOKEN}"

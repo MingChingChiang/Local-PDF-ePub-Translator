@@ -75,6 +75,8 @@ async function loadConfig() {
   $("rpm").value = c.rpm ?? 0;
   $("targetLang").value = c.target_lang || "zh-TW";
   $("outDir").textContent = "輸出位置：" + (c.output_dir || "");
+  $("waits").value = (c.rate_limit_waits || [1, 2, 5, 10]).join(", ");
+  $("cfgPath").textContent = c.config_path || "";
 
   const url = c.base_url || "";
   const opts = [...$("baseUrlPreset").options].map((o) => o.value);
@@ -98,6 +100,7 @@ async function saveConfig() {
     model: $("model").value.trim(),
     rpm: Number($("rpm").value) || 0,
     target_lang: $("targetLang").value,
+    rate_limit_waits: $("waits").value,
   };
   // 空白代表「不變更既有金鑰」，不是「清空」
   const key = $("apiKey").value;
@@ -257,3 +260,5 @@ $("revealBtn").addEventListener("click", async () => {
 });
 $("againBtn").addEventListener("click", () => show("dropzone"));
 $("errAgain").addEventListener("click", () => show("dropzone"));
+
+$("revealCfg").addEventListener("click", () => api("/api/reveal_config", { method: "POST" }));

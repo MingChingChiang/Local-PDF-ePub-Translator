@@ -5,6 +5,11 @@
 只在 app 裡出現的錯誤都沒被抓到。這個測試補上那一段。
 """
 import base64, json, sys, threading, time, pathlib
+import os as _os, tempfile as _tf
+# 必須在 import 任何 app／engine 模組之前：設定與快取都導向暫存目錄，
+# 測試不讀寫使用者真正的設定檔（含 API key）與翻譯快取
+_os.environ.setdefault("DT_CONFIG_DIR", _tf.mkdtemp(prefix="dt-cfg-test-"))
+_os.environ.setdefault("DT_CACHE_DIR", _tf.mkdtemp(prefix="dt-cache-test-"))
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "tests"))
 

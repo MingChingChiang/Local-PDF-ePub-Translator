@@ -89,7 +89,12 @@
       <option value="ko">한국어</option>
     </select>
 
+    <label for="waits">被限流時依序等待（分鐘）<span class="hint">　服務有回報等待時間時以服務為準</span></label>
+    <input id="waits" type="text" inputmode="numeric" placeholder="1, 2, 5, 10">
+
     <p class="muted small" id="outDir"></p>
+    <p class="muted small">設定檔（含 API Key）：<span id="cfgPath"></span>
+      <button type="button" class="ghost small-btn" id="revealCfg">在 Finder 中顯示</button></p>
 
     <div class="row end">
       <button value="cancel" class="ghost" type="submit">取消</button>

@@ -76,3 +76,5 @@ select, input[type=text], input[type=password], input[type=number] {
 /* [hidden] 預設是 display:none，但其他規則的 display 會蓋過它。
    明確標 important，確保隱藏一定生效。 */
 [hidden] { display: none !important; }
+
+.small-btn { padding: 2px 8px; font-size: 12px; margin-left: 6px; }

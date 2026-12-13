@@ -18,9 +18,16 @@ ditto "dist/release/Document Translator.app" "/Applications/Document Translator.
 裝好之後不再依賴專案資料夾或 `.venv`。Finder 顯示名稱為「文件翻譯器」。
 
 - 裝進去的是**當下的快照**：程式碼更新後要重新執行 `package-app.sh` 並再拷貝一次。
-- 設定與 API 金鑰（`~/.config/document-translator/`）、翻譯快取
-  （`~/.cache/document-translator/`）、輸出檔（`~/文件/Document Translator/`）
-  都在使用者目錄，重新安裝不會遺失。
+- 設定與 API 金鑰在 app 專屬資料夾 `~/Library/Application Support/Document Translator/config.toml`
+  （權限 0600，可直接編輯；設定頁有「在 Finder 中顯示」）。舊版的
+  `~/.config/document-translator/config.toml` 會在第一次開啟新版時自動搬過去。
+- 翻譯快取在 `~/Library/Caches/Document Translator/books/`，一本書一個檔：
+  整本完整翻完就刪掉；有失敗段落、被限流或取消則保留，重選同一本書會從中斷處繼續。
+  每 30 天清一次：刪掉 30 天沒動過的書（進行中的不刪）。清理由 app 自己在開啟時
+  與開著期間檢查，不另外安裝系統排程——快取只會在 app 執行時增加。
+- 被限流時的等待階梯（預設 1、2、5、10 分鐘）可在設定頁調整；服務若在回應中
+  附上 Retry-After，就照服務的（最多 60 分鐘）。
+- 輸出檔在 `~/Documents/Document Translator/`。重新安裝以上都不會遺失。
 - `build-app.sh` 是開發用：產生的 .app 只是外殼，執行的是專案資料夾裡的程式碼。
 
 ## 介面
@@ -99,6 +106,7 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
 .venv/bin/python tests/test_resilience.py    # 限流冷卻、取消、快取
 .venv/bin/python tests/test_server.py        # 本機伺服器
 .venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑頁面
+.venv/bin/python tests/test_storage.py       # 設定位置、快取刪除與月清理、等待階梯
 ```
 
 ## 授權備註

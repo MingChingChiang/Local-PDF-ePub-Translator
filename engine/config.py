@@ -5,8 +5,18 @@ import os
 import tomllib
 from pathlib import Path
 
-CONFIG_DIR = Path.home() / ".config" / "document-translator"
+# app 專屬資料夾（macOS 慣例位置）。不放在 .app 裡面：每次更新重裝都會被覆蓋，
+# 而且改動已簽署的 .app 會讓簽章失效。測試用 DT_CONFIG_DIR 指到暫存目錄。
+CONFIG_DIR = Path(os.environ.get("DT_CONFIG_DIR")
+                  or Path.home() / "Library" / "Application Support" / "Document Translator")
 CONFIG_PATH = CONFIG_DIR / "config.toml"
+# 舊版位置：只在 app 啟動時搬一次（migrate_legacy），load() 不碰它
+LEGACY_DIR = Path.home() / ".config" / "document-translator"
+
+# 被限流時依序等待的分鐘數。服務沒說要等多久時才用這組（有 Retry-After 就照服務的）
+DEFAULT_WAITS_MIN = [1, 2, 5, 10]
+WAITS_MAX_STEPS = 8
+WAITS_MAX_MIN = 60
 
 DEFAULTS = {
     "service": "google-free",      # google-free | openai-compatible
@@ -17,6 +27,7 @@ DEFAULTS = {
     "rpm": 0,                      # 0 = 不限制（Google 後端自己有保守預設）
     "batch_size": 20,
     "system_prompt": "",
+    "rate_limit_waits": list(DEFAULT_WAITS_MIN),
     # 每個 Base URL 各存一把 key（沿用擴充功能的作法）
     "api_keys": {},
     # 每個 Base URL 上次選的模型
@@ -37,6 +48,53 @@ def normalize_base_url(url: str) -> str:
     return u.lower()
 
 
+def parse_waits(value) -> list[int]:
+    """把「1, 2, 5, 10」或 [1, 2, 5, 10] 轉成分鐘串列；不合法就拋 ValueError。"""
+    if isinstance(value, str):
+        parts = [x for x in value.replace("，", ",").replace("、", ",").split(",") if x.strip()]
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        raise ValueError("等待時間格式不對")
+    try:
+        mins = [int(str(x).strip()) for x in parts]
+    except ValueError:
+        raise ValueError("等待時間只能填整數分鐘，用逗號分隔，例如 1, 2, 5, 10")
+    if not 1 <= len(mins) <= WAITS_MAX_STEPS:
+        raise ValueError(f"等待次數要在 1 到 {WAITS_MAX_STEPS} 次之間")
+    if any(not 1 <= m <= WAITS_MAX_MIN for m in mins):
+        raise ValueError(f"每次等待要在 1 到 {WAITS_MAX_MIN} 分鐘之間")
+    return mins
+
+
+def waits_seconds(cfg: dict) -> tuple[int, ...]:
+    """設定檔裡的等待階梯（秒）。檔案被手動改壞時退回預設，不讓工作失敗。"""
+    try:
+        return tuple(m * 60 for m in parse_waits(cfg.get("rate_limit_waits")))
+    except ValueError:
+        return tuple(m * 60 for m in DEFAULT_WAITS_MIN)
+
+
+def migrate_legacy() -> bool:
+    """把舊版 ~/.config/document-translator/config.toml 搬到 app 專屬資料夾。
+
+    用 os.replace 搬（同一個磁碟，原子操作），不是複製：API 金鑰不會同時存在兩處。
+    只在 app 啟動時呼叫；測試不會觸發，因此不會動到使用者的真實檔案。
+    """
+    old = LEGACY_DIR / "config.toml"
+    if not old.exists() or CONFIG_PATH.exists():
+        return False
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(CONFIG_DIR, 0o700)
+    os.replace(old, CONFIG_PATH)
+    os.chmod(CONFIG_PATH, 0o600)
+    try:
+        LEGACY_DIR.rmdir()            # 只有空資料夾才會被移除
+    except OSError:
+        pass
+    return True
+
+
 def _escape(s: str) -> str:
     return str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
@@ -45,6 +103,7 @@ def load() -> dict:
     cfg = dict(DEFAULTS)
     cfg["api_keys"] = {}
     cfg["models"] = {}
+    cfg["rate_limit_waits"] = list(DEFAULT_WAITS_MIN)
     if CONFIG_PATH.exists():
         try:
             with CONFIG_PATH.open("rb") as f:
@@ -62,12 +121,20 @@ def load() -> dict:
 
 def save(cfg: dict) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    lines = ["# Document Translator 設定（含 API key，請勿分享）", ""]
+    os.chmod(CONFIG_DIR, 0o700)
+    lines = ["# 文件翻譯器設定（含 API key，請勿分享）。可直接編輯，存檔後重新開啟設定頁即生效。", ""]
     for k in ("service", "base_url", "model", "target_lang",
               "lang_label", "system_prompt"):
         lines.append(f'{k} = "{_escape(cfg.get(k, ""))}"')
     for k in ("rpm", "batch_size"):
         lines.append(f"{k} = {int(cfg.get(k) or 0)}")
+    # save() 原本只寫字串與整數，串列會被默默丟掉，所以要明確處理
+    try:
+        waits = parse_waits(cfg.get("rate_limit_waits"))
+    except ValueError:
+        waits = list(DEFAULT_WAITS_MIN)
+    lines.append("# 被限流時依序等待的分鐘數（服務有回報等待時間時以服務為準）")
+    lines.append("rate_limit_waits = [" + ", ".join(str(m) for m in waits) + "]")
     for section in ("api_keys", "models"):
         d = cfg.get(section) or {}
         if d:

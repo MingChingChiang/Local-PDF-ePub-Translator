@@ -37,6 +37,27 @@ class TransientError(TranslationError):
 class RateLimitError(TranslationError):
     """暫時性的速率限制：可以退避後重試。"""
 
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        # 服務自己說要等幾秒（HTTP Retry-After）；沒說就是 None
+        self.retry_after = retry_after
+
+
+def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
+    """Retry-After 可以是秒數或 HTTP 日期。看不懂就回 None（改用設定的等待階梯）。"""
+    if not value:
+        return None
+    v = value.strip()
+    if v.isdigit():
+        return float(v)
+    try:
+        from email.utils import parsedate_to_datetime
+        import time as _t
+        when = parsedate_to_datetime(v).timestamp()
+        return max(0.0, when - (_t.time() if now is None else now))
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
 
 @dataclass
 class Usage:
@@ -106,7 +127,8 @@ class GoogleFreeBackend(BaseBackend):
         )
         if r.status_code == 429:
             raise RateLimitError(
-                "Google 免費端點暫時擋下請求（429）。請降低速率或改用 API。"
+                "Google 免費端點暫時擋下請求（429）。請降低速率或改用 API。",
+                retry_after=parse_retry_after(r.headers.get("Retry-After")),
             )
         if r.status_code >= 500:
             # 免費端點過載時先回 5xx，這通常是被擋下的前兆
@@ -204,7 +226,8 @@ class OpenAICompatBackend(BaseBackend):
             raise FatalTranslationError(
                 "找不到端點或模型（404）。請檢查 Base URL 與模型名稱。")
         if r.status_code == 429:
-            raise RateLimitError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。")
+            raise RateLimitError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。",
+                                 retry_after=parse_retry_after(r.headers.get("Retry-After")))
         if r.status_code >= 500:
             raise TransientError(f"API 伺服器暫時無法回應（{r.status_code}）")
         r.raise_for_status()
