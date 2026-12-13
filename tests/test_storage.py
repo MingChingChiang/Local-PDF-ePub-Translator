@@ -7,6 +7,7 @@
 import os, sys, tempfile, pathlib, shutil, sqlite3, stat, time, hashlib
 os.environ["DT_CONFIG_DIR"] = tempfile.mkdtemp(prefix="dt-cfg-test-")
 os.environ["DT_CACHE_DIR"] = tempfile.mkdtemp(prefix="dt-cache-test-")
+os.environ["DT_PDF_ENGINE_HOME"] = tempfile.mkdtemp(prefix="dt-pdfeng-test-")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "tests"))
 

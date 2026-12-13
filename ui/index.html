@@ -14,12 +14,12 @@
 
 <main>
   <section id="dropzone" tabindex="0" role="button"
-           aria-label="選擇或拖放 ePub 檔案">
+           aria-label="選擇或拖放 ePub 或 PDF 檔案">
     <div class="dz-icon" aria-hidden="true">📖</div>
-    <p class="dz-main">把 ePub 拖到這裡，或點一下選擇檔案</p>
-    <p class="dz-sub">譯文會插在原文下方，輸出雙語對照的 ePub</p>
-    <p class="dz-note">PDF 支援製作中</p>
-    <input type="file" id="fileInput" accept=".epub" hidden>
+    <p class="dz-main">把 ePub 或 PDF 拖到這裡，或點一下選擇檔案</p>
+    <p class="dz-sub">ePub：譯文插在原文下方。PDF：保留原始排版，輸出左右對照與純譯文兩份</p>
+    <p class="dz-note">掃描版 PDF（沒有文字層）無法翻譯。第一次翻 PDF 會先下載約 325 MB 的排版模型與字型</p>
+    <input type="file" id="fileInput" accept=".epub,.pdf" hidden>
   </section>
 
   <section id="jobCard" hidden>

@@ -10,6 +10,8 @@ import os as _os, tempfile as _tf
 # 測試不讀寫使用者真正的設定檔（含 API key）與翻譯快取
 _os.environ.setdefault("DT_CONFIG_DIR", _tf.mkdtemp(prefix="dt-cfg-test-"))
 _os.environ.setdefault("DT_CACHE_DIR", _tf.mkdtemp(prefix="dt-cache-test-"))
+# 不碰使用者真正的 PDF 引擎資料夾（首次會下載約 325 MB）
+_os.environ.setdefault("DT_PDF_ENGINE_HOME", _tf.mkdtemp(prefix="dt-pdfeng-test-"))
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "tests"))
 
@@ -28,6 +30,11 @@ def fake_job(jid, src, cfg):
     started.append(src)
     S._update(jid, state="done", stage="完成", percent=100.0)
 S.run_epub_job = fake_job
+started_pdf = []
+def fake_pdf_job(jid, src, cfg):
+    started_pdf.append(src)
+    S._update(jid, state="done", stage="完成", percent=100.0)
+S.run_pdf_job = fake_pdf_job
 
 fails = []
 def check(label, ok, detail=""):
@@ -91,6 +98,29 @@ jid = (r.get("j") or {}).get("id", "")
 r = run_js("const x = await api('/api/job?id=' + id); return JSON.stringify({s: x.status, j: await x.json()})",
            {"id": jid})
 check("GET /api/job → 200", r.get("s") == 200, str(r))
+
+print("5. 上傳 PDF 走 PDF 流程；其他格式被擋下並說明")
+pdf_bytes = b"%PDF-1.4\n%fake for routing test\n"
+r = run_js("""
+  const bin = new TextEncoder().encode(txt);
+  const x = await api('/api/translate?name=' + encodeURIComponent('論文 A.pdf'),
+    {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: bin});
+  return JSON.stringify({s: x.status});
+""", {"txt": pdf_bytes.decode()})
+check("POST .pdf → 200", r.get("s") == 200, str(r))
+pump(lambda: bool(started_pdf), 5)
+check("交給 PDF 流程（不是 ePub 流程）", bool(started_pdf) and started_pdf[0].name == "論文 A.pdf",
+      str(started_pdf))
+r = run_js("""
+  const x = await api('/api/translate?name=notes.txt',
+    {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: new Uint8Array([1,2])});
+  return JSON.stringify({s: x.status, j: await x.json()});
+""")
+check(".txt → 400 並說明支援的格式", r.get("s") == 400 and "pdf" in json.dumps(r, ensure_ascii=False).lower(), str(r))
+r = run_js("return JSON.stringify({accept: document.getElementById('fileInput').accept, "
+           "text: document.querySelector('.dz-main').textContent})")
+check("選檔接受 .pdf", ".pdf" in r.get("accept", ""), str(r))
+check("拖放區文字提到 PDF", "PDF" in r.get("text", ""), str(r))
 
 httpd.shutdown()
 print()

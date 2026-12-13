@@ -93,6 +93,13 @@ STATE["mode"] = "ok"
 bk = mk(); bk.translate_batch(["abc", "de"])
 check("requests>0", bk.usage.requests > 0, True)
 
+print("10. 預設提示詞可正常組出（含 PDF 格式標記的保留說明）")
+try:
+    sp = OpenAICompatBackend(base_url=BASE, model="m").system_prompt
+    check("提示詞提到保留 <b1>／{v1} 標記", "<b1>" in sp and "{v1}" in sp, True)
+except Exception as e:        # .format() 遇到大括號會丟 KeyError
+    check(f"提示詞組不出來：{e!r}", False, True)
+
 srv.shutdown()
 print()
 print("全部通過 ✅" if not fails else f"有 {len(fails)} 項失敗 ❌")

@@ -171,6 +171,7 @@ class OpenAICompatBackend(BaseBackend):
         "你是專業翻譯。將使用者提供的每個片段翻譯成{lang}。"
         "保持原意與語氣，不要增刪內容，不要加註解。"
         "專有名詞、程式碼、數學式維持原樣。"
+        "文中若有 <b1>…</b1>、{{v1}} 這類標記，原樣保留在對應位置，不要翻譯或刪除。"
     )
 
     def __init__(self, base_url: str, model: str, api_key: str = "",

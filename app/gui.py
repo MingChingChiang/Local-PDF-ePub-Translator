@@ -55,7 +55,7 @@ class Delegate(NSObject):
         panel.setCanChooseFiles_(True)
         panel.setCanChooseDirectories_(False)
         panel.setAllowsMultipleSelection_(False)
-        panel.setAllowedFileTypes_(["epub"])
+        panel.setAllowedFileTypes_(list(srv.SUPPORTED_EXTS))
         if panel.runModal() == 1:                 # NSModalResponseOK
             handler(panel.URLs())
         else:

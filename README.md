@@ -5,7 +5,7 @@
 | 格式 | 狀態 | 翻譯服務 |
 |---|---|---|
 | **ePub** | ✅ 可用 | Google 免費端點／任何 OpenAI 相容 API |
-| **PDF** | 🚧 製作中 | 同上（保留原始排版） |
+| **PDF** | ✅ 可用 | 同上。保留原始排版，輸出左右對照與純譯文兩份 |
 
 ## 安裝到「應用程式」資料夾
 
@@ -14,7 +14,7 @@
 ditto "dist/release/Document Translator.app" "/Applications/Document Translator.app"
 ```
 
-`package-app.sh` 會把 Python、相依套件與程式碼全部複製進 .app（約 117 MB），
+`package-app.sh` 會把 Python、相依套件與程式碼全部複製進 .app（約 780 MB，其中 PDF 引擎約 650 MB），
 裝好之後不再依賴專案資料夾或 `.venv`。Finder 顯示名稱為「文件翻譯器」。
 
 - 裝進去的是**當下的快照**：程式碼更新後要重新執行 `package-app.sh` 並再拷貝一次。
@@ -107,10 +107,24 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
 .venv/bin/python tests/test_server.py        # 本機伺服器
 .venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑頁面
 .venv/bin/python tests/test_storage.py       # 設定位置、快取刪除與月清理、等待階梯
+.venv/bin/python tests/test_pdf.py           # PDF（真的跑 BabelDOC，需約 325 MB 模型，存在 .pdf-engine-test/）
 ```
+
+## PDF
+
+- 排版引擎是 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 0.7.1（版本固定：
+  官方說明它的 Python API 屬內部介面，升級前要重跑 `tests/test_pdf.py`）。
+  沒有用 pdf2zh-next，直接呼叫 BabelDOC，少了網頁介面等用不到的相依套件。
+- 翻譯請求一律經過本 app 自己的後端：手動選的服務、等待階梯、Retry-After、
+  一本書一個快取（翻完即刪、每月清理）都和 ePub 相同。BabelDOC 自己的快取不使用。
+- 每個 PDF 工作在獨立行程執行（BabelDOC 會再開子行程、載入 onnxruntime）。
+  取消＝結束整個行程群組；app 結束時工作行程也會跟著結束。
+- 一次只送一個請求，對免費 Google 端點最溫和。
+- 第一次翻 PDF 會下載排版模型與字型，約 325 MB，存在
+  `~/Library/Application Support/Document Translator/pdf-engine/`，之後不再下載。
+- 掃描版 PDF（沒有文字層）無法翻譯，會直接說明。
+- 輸出：`書名.bilingual.pdf`（左右對照）與 `書名.translated.pdf`（純譯文）。
 
 ## 授權備註
 
-PDF 功能將使用 [pdf2zh-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next)
-／[BabelDOC](https://github.com/funstory-ai/BabelDOC)，兩者皆為 **AGPL-3.0**。
-自用無妨；若要對外散布此 app，需遵守同樣的授權條款。
+BabelDOC 為 **AGPL-3.0**。自用無妨；若要對外散布此 app，需遵守同樣的授權條款。

@@ -179,8 +179,8 @@ async function saveConfig() {
 
 /* ---------- 翻譯 ---------- */
 async function startTranslate(file) {
-  if (!file.name.toLowerCase().endsWith(".epub")) {
-    showError("目前只支援 .epub 檔案（PDF 支援製作中）");
+  if (!/\.(epub|pdf)$/i.test(file.name)) {
+    showError("只支援 .epub 與 .pdf 檔案");
     return;
   }
   show("jobCard");

@@ -5,6 +5,8 @@ import os as _os, tempfile as _tf
 # 測試不讀寫使用者真正的設定檔（含 API key）與翻譯快取
 _os.environ.setdefault("DT_CONFIG_DIR", _tf.mkdtemp(prefix="dt-cfg-test-"))
 _os.environ.setdefault("DT_CACHE_DIR", _tf.mkdtemp(prefix="dt-cache-test-"))
+# 不碰使用者真正的 PDF 引擎資料夾（首次會下載約 325 MB）
+_os.environ.setdefault("DT_PDF_ENGINE_HOME", _tf.mkdtemp(prefix="dt-pdfeng-test-"))
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -72,10 +74,10 @@ import os, stat
 mode = stat.S_IMODE(os.stat(S.cfgmod.CONFIG_PATH).st_mode)
 check("權限 0600", oct(mode), "0o600")
 
-print("5. 非 epub 被拒")
-code, body = req("/api/translate?name=x.pdf", b"xx", ctype="application/octet-stream")
-check("拒絕 pdf", code, 400)
-check("訊息提到 epub", "epub" in json.loads(body)["error"].lower(), True)
+print("5. 不支援的格式被拒（ePub、PDF 以外）")
+code, body = req("/api/translate?name=x.docx", b"xx", ctype="application/octet-stream")
+check("拒絕 docx", code, 400)
+check("訊息說明支援 epub 與 pdf", all(k in json.loads(body)["error"].lower() for k in ("epub", "pdf")), True)
 
 print("6. 完整翻譯流程")
 sys.path.insert(0, str(ROOT / "tests"))

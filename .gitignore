@@ -7,3 +7,4 @@ dist/
 config.toml
 cache/
 out/
+.pdf-engine-test/
