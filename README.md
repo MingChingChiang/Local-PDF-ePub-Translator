@@ -7,6 +7,22 @@
 | **ePub** | ✅ 可用 | Google 免費端點／任何 OpenAI 相容 API |
 | **PDF** | 🚧 製作中 | 同上（保留原始排版） |
 
+## 安裝到「應用程式」資料夾
+
+```bash
+./package-app.sh
+ditto "dist/release/Document Translator.app" "/Applications/Document Translator.app"
+```
+
+`package-app.sh` 會把 Python、相依套件與程式碼全部複製進 .app（約 117 MB），
+裝好之後不再依賴專案資料夾或 `.venv`。Finder 顯示名稱為「文件翻譯器」。
+
+- 裝進去的是**當下的快照**：程式碼更新後要重新執行 `package-app.sh` 並再拷貝一次。
+- 設定與 API 金鑰（`~/.config/document-translator/`）、翻譯快取
+  （`~/.cache/document-translator/`）、輸出檔（`~/文件/Document Translator/`）
+  都在使用者目錄，重新安裝不會遺失。
+- `build-app.sh` 是開發用：產生的 .app 只是外殼，執行的是專案資料夾裡的程式碼。
+
 ## 介面
 
 這是一個真正的 macOS 視窗（AppKit + WKWebView），有自己的 Dock 圖示

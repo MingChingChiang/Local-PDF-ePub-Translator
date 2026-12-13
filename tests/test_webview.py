@@ -12,6 +12,9 @@ from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
 from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect
 from WebKit import WKWebView, WKWebViewConfiguration, WKContentWorld
 import app.server as S
+import tempfile
+# 上傳會寫進 WORK_DIR；測試改用暫存目錄，不要寫進使用者的「文件翻譯器」資料夾
+S.WORK_DIR = pathlib.Path(tempfile.mkdtemp(prefix="dt-webview-test-"))
 from fixtures import make_tricky
 
 # 只測「視窗 → 伺服器」這段，不要真的去打翻譯服務
