@@ -168,14 +168,27 @@ def main() -> None:
         assets_ready.parent.mkdir(parents=True, exist_ok=True)
         assets_ready.touch()
 
+    # 譯文固定用 Iansui（芫荽），做法見 engine/pdf_font.py。只用在繁體中文：
+    # 這時 BabelDOC 的 script 字型是 LXGW WenKai TC，排完再逐字換成 Iansui
+    from engine import pdf_font
+    from babeldoc.assets.embedding_assets_metadata import get_font_family
+    target_lang = bcfg.get("target_lang", "zh-TW")
+    font_src = pdf_font.find_font()
+    use_iansui = (font_src is not None and
+                  get_font_family(target_lang)["script"][:1] == [pdf_font.SOURCE_FONT_FILE])
+    if font_src is None:
+        print("找不到 Iansui 字型，改用 BabelDOC 預設字型", file=sys.stderr)
+
     out_dir = Path(job["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     bd_init()
     cfg = TranslationConfig(
+        # script 模式：譯文全部用同一套字型排版，之後才能整套換成 Iansui
+        primary_font_family="script" if use_iansui else None,
         translator=AppTranslator(),
         input_file=job["src"],
         lang_in="en",
-        lang_out=bcfg.get("target_lang", "zh-TW"),
+        lang_out=target_lang,
         doc_layout_model=None,
         output_dir=out_dir,
         working_dir=out_dir / ".work",
@@ -185,6 +198,21 @@ def main() -> None:
         auto_extract_glossary=False,        # 這需要 LLM 模式，關掉
         watermark_output_mode=WatermarkOutputMode.NoWatermark,
     )
+
+    def apply_iansui(paths):
+        emit(type="stage", text="套用 Iansui 字型", percent=99)
+        from babeldoc.const import get_cache_file_path
+        try:
+            swapper = pdf_font.GlyphSwapper(
+                font_src, get_cache_file_path(pdf_font.SOURCE_FONT_FILE, "fonts"))
+            for p in paths:
+                if p:
+                    st = swapper.apply(Path(p))
+                    print(f"Iansui：{Path(p).name} 換了 {st['swapped']} 個字形，"
+                          f"{st['kept']} 個 Iansui 沒有、保留原字形", file=sys.stderr)
+        except Exception as e:                               # noqa: BLE001
+            # 換字型失敗不該讓整份翻譯作廢：保留 BabelDOC 原本的輸出（LXGW 文楷）
+            print(f"套用 Iansui 失敗，保留原字型：{type(e).__name__}: {e}", file=sys.stderr)
 
     async def run():
         async for ev in async_translate(cfg):
@@ -202,9 +230,11 @@ def main() -> None:
                 _die_pdf_error(err)
             elif t == "finish":
                 r = ev["translate_result"]
-                emit(type="done",
-                     dual=str(getattr(r, "dual_pdf_path", "") or ""),
-                     mono=str(getattr(r, "mono_pdf_path", "") or ""),
+                dual = str(getattr(r, "dual_pdf_path", "") or "")
+                mono = str(getattr(r, "mono_pdf_path", "") or "")
+                if use_iansui:
+                    apply_iansui([dual, mono])
+                emit(type="done", dual=dual, mono=mono,
                      paragraphs=stats["paragraphs"], failed=stats["failed"],
                      hits=backend.hits, requests=raw.usage.requests)
                 # BabelDOC 在 finish 之後不會自己結束串流（pdf2zh-next 也是在這裡 break）

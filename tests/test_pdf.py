@@ -3,7 +3,7 @@
 排版模型與字型（約 325 MB）放在 .pdf-engine-test/（gitignore）；
 第一次跑會下載，之後重複使用。可用 DT_PDF_ENGINE_HOME 指到別處。
 """
-import os, sys, json, time, shutil, signal, tempfile, threading, pathlib, http.server
+import io, os, sys, json, time, shutil, signal, tempfile, threading, pathlib, http.server
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 os.environ["DT_CONFIG_DIR"] = tempfile.mkdtemp(prefix="dt-cfg-test-")
 os.environ["DT_CACHE_DIR"] = tempfile.mkdtemp(prefix="dt-cache-test-")
@@ -29,7 +29,9 @@ def make_pdf(path, pages=3):
     doc = pymupdf.open()
     for p in range(pages):
         page = doc.new_page()
-        page.insert_text((72, 72), f"Chapter {p+1}: Learning to Listen", fontsize=18)
+        # 標題用粗體：確認粗體字也會換成 Iansui（Iansui 只有一種粗細）
+        page.insert_text((72, 72), f"Chapter {p+1}: Learning to Listen", fontsize=18,
+                         fontname="hebo")
         y = 110
         for i in range(9):
             # 每段文字都不同：段落重複的話，第二次起會直接取自快取，測不到限流
@@ -50,6 +52,8 @@ def make_scanned(path):
 PDF = make_pdf(TMP / "paper.pdf")
 
 # ---------- 假的 OpenAI 相容 API ----------
+# 譯文裡放一句真正的中文；「东」是 Iansui 沒有的字（簡體），用來測「保留原字形」
+ZH = "深度學習改變了語言處理，「注意力」讓模型聚焦东。"
 class Stub:
     requests = 0
     fail_after = None       # 第幾次請求之後開始回 429
@@ -68,9 +72,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         user = body["messages"][-1]["content"]
         try:
             segs = json.loads(user)["segments"]
-            content = json.dumps({"t": ["【譯】" + s for s in segs]}, ensure_ascii=False)
+            content = json.dumps({"t": ["【譯】" + ZH + s for s in segs]}, ensure_ascii=False)
         except (ValueError, KeyError):
-            content = "【譯】" + user
+            content = "【譯】" + ZH + user
         out = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
@@ -115,6 +119,42 @@ if dual.exists() and mono.exists():
     text = m[0].get_text()
     check("純譯文版裡是譯文", "【譯】" in text, text[:80])
     check("沒有加浮水印", "BabelDOC" not in d[0].get_text() + m[0].get_text())
+    # 譯文字型固定用 Iansui：每個含中文的文字片段都要是 Iansui，粗體標題也一樣
+    spans = [s for b in m[0].get_text("dict")["blocks"] for l in b.get("lines", [])
+             for s in l["spans"] if any("\u4e00" <= c <= "\u9fff" for c in s["text"])]
+    bad = sorted({s["font"] for s in spans if "Iansui" not in s["font"]})
+    check("譯文字型是 Iansui（含粗體標題）", spans and not bad, f"其他字型：{bad}")
+    check("頁面內嵌了 Iansui", any("Iansui" in f[3] for f in m[0].get_fonts()),
+          str([f[3] for f in m[0].get_fonts()]))
+    title = [s for s in spans if "Chapter" in s["text"]]
+    check("標題也翻成中文並用 Iansui", title and all("Iansui" in s["font"] for s in title),
+          str([(s["text"][:20], s["font"]) for s in title]))
+    # 不只是改名：字形真的換成 Iansui 的；Iansui 沒有的字保留原字形（不是空白）
+    from fontTools.ttLib import TTFont
+    from engine import pdf_font
+    def embedded_font(doc):
+        for xref in range(1, doc.xref_length()):
+            if "Iansui" in (doc.xref_get_key(xref, "FontName")[1] or ""):
+                return TTFont(io.BytesIO(doc.xref_stream(pdf_font._ref(doc.xref_get_key(xref, "FontFile2")[1]))))
+    def bounds(font, ch, cmap_font=None):
+        cm = (cmap_font or font).getBestCmap()
+        g = font["glyf"][font.getGlyphOrder()[(cmap_font or font).getGlyphID(cm[ord(ch)])]]
+        g.recalcBounds(font["glyf"])
+        return (g.numberOfContours != 0, getattr(g, "xMin", None), getattr(g, "yMin", None),
+                getattr(g, "xMax", None), getattr(g, "yMax", None))
+    emb = embedded_font(m)
+    ia = TTFont(str(pdf_font.BUNDLED))
+    lx = TTFont(str(pathlib.Path(os.environ["DT_PDF_ENGINE_HOME"]) / ".cache" / "babeldoc" / "fonts"
+                    / pdf_font.SOURCE_FONT_FILE))
+    if emb is None:
+        check("找得到內嵌的 Iansui", False)
+    else:
+        same = all(bounds(emb, c, lx) == bounds(ia, c) for c in "深學語處「」")
+        differs = any(bounds(lx, c) != bounds(ia, c) for c in "深學語處「」")
+        check("內嵌字形和 Iansui 原檔一致（真的換了字形）", same and differs)
+        check("Iansui 沒有的字（东）保留原字形、不是空白",
+              ord("东") not in ia.getBestCmap() and bounds(emb, "东", lx) == bounds(lx, "东")
+              and bounds(lx, "东")[0])
 check("真的經過我們的翻譯後端（假 API 收到請求）", Stub.requests > 0)
 check("段落數有回報", job.get("blocks", 0) >= 10, str(job.get("blocks")))
 check("翻完、沒有失敗 → 快取已刪", not book_db(bid).exists())
@@ -123,6 +163,13 @@ check("工作暫存資料夾已清掉", not any((TMP / "incoming").glob("*/out")
 check("BabelDOC 沒寫進使用者的 ~/.cache",
       not (pathlib.Path.home() / ".cache" / "babeldoc" / "working").exists()
       or not any((pathlib.Path.home() / ".cache" / "babeldoc" / "working").glob("paper*")))
+
+print("1b. 簡體中文不套用 Iansui（Iansui 是繁體字型）")
+jobcn, _ = run_job(make_pdf(TMP / "paper-cn.pdf", 1), {**CFG, "target_lang": "zh-CN"})
+check("簡體工作完成", jobcn["state"] == "done", jobcn.get("error") or "")
+if jobcn.get("output_mono"):
+    fonts = [f[3] for f in pymupdf.open(jobcn["output_mono"])[0].get_fonts()]
+    check("簡體輸出沒有 Iansui", not any("Iansui" in f for f in fonts), str(fonts))
 
 print("2. 同名再翻一次 → 不覆蓋舊檔")
 job2, _ = run_job(PDF)

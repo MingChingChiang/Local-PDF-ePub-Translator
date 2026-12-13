@@ -124,7 +124,13 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
   `~/Library/Application Support/Document Translator/pdf-engine/`，之後不再下載。
 - 掃描版 PDF（沒有文字層）無法翻譯，會直接說明。
 - 輸出：`書名.bilingual.pdf`（左右對照）與 `書名.translated.pdf`（純譯文）。
+- 繁體中文譯文固定用 **Iansui（芫荽）** 字型，粗體標題、英數字也一樣（Iansui 只有一種粗細）。
+  BabelDOC 的排版核心只接受它內建的字型，所以做法是：先用它內建的 LXGW 文楷 TC 排版
+  （script 模式，譯文全部同一套字型），寫好 PDF 後再把內嵌字型的字形逐字換成 Iansui
+  （`engine/pdf_font.py`）。兩者都源自 Klee One，字寬相同，位置不會跑掉；
+  Iansui 沒有的罕用字保留文楷字形。字型檔隨 app 附在 `engine/fonts/`。簡體中文不套用。
 
 ## 授權備註
 
 BabelDOC 為 **AGPL-3.0**。自用無妨；若要對外散布此 app，需遵守同樣的授權條款。
+Iansui 字型為 SIL Open Font License 1.1（`engine/fonts/OFL.txt`）。
