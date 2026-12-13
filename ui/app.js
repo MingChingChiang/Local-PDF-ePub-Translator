@@ -7,15 +7,81 @@ const CUSTOM = "__custom__";
 let pollTimer = null;
 let currentJob = null;
 let lastJobId = null;
+let pendingFile = null;     // 選好、還沒按「開始翻譯」的檔案
+let svcInfo = null;         // 目前設定的翻譯服務（給提醒與確認畫面用）
 
 const api = (path, opts = {}) =>
   fetch(path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN),
         { ...opts, headers: { "X-Token": TOKEN, ...(opts.headers || {}) } });
 
 function show(which) {
-  for (const id of ["dropzone", "jobCard", "resultCard", "errorCard"]) {
+  for (const id of ["dropzone", "confirmCard", "jobCard", "resultCard", "errorCard"]) {
     $(id).hidden = id !== which;
   }
+  // 確認畫面與翻譯中各自顯示服務，頂端的提醒列就不重複
+  $("svcBar").hidden = which === "confirmCard" || which === "jobCard";
+}
+
+/* ---------- 目前翻譯服務的提醒 ----------
+   讓使用者送出前一定看得到「免費的 Google」還是「計費的 API」，避免選錯白花錢。 */
+function providerName(base) {
+  if (!base) return "";
+  const preset = [...$("baseUrlPreset").options].find((o) => o.value === base);
+  if (preset && preset.value !== CUSTOM) return preset.textContent.trim();
+  try { return new URL(base).host; } catch (e) { return base; }
+}
+
+function describeService(c) {
+  if ((c.service || "google-free") !== "openai-compatible") {
+    return {
+      paid: false, name: "Google 翻譯", tag: "免費",
+      detail: "不需金鑰、不計費。非官方端點，大量內容可能被暫時限流（會自動等待續跑）。",
+      block: "", warn: "",
+    };
+  }
+  const base = (c.base_url || "").trim(), model = (c.model || "").trim();
+  const prov = providerName(base);
+  return {
+    paid: true,
+    name: "API" + (prov ? "・" + prov : "") + (model ? "・" + model : ""),
+    tag: "依用量計費",
+    detail: `端點：${base || "（未設定）"}　模型：${model || "（未選）"}`,
+    // 缺網址或模型一定會失敗，不讓它開始；沒金鑰可能是本機服務，只提醒
+    block: !base ? "尚未設定 API Base URL，請先到設定填寫。"
+         : !model ? "尚未選擇模型，請先到設定選一個模型。" : "",
+    warn: c.has_key ? "" : "這個端點沒有儲存金鑰：請求不會帶 Authorization（本機服務才可能不需要）。",
+  };
+}
+
+function setTag(el, info) {
+  el.textContent = info.tag;
+  el.className = "svc-tag " + (info.paid ? "paid" : "free");
+}
+
+async function refreshServiceInfo() {
+  try {
+    const r = await api("/api/config");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    svcInfo = describeService(await r.json());
+  } catch (e) {
+    svcInfo = null;
+  }
+  renderServiceInfo();
+}
+
+function renderServiceInfo() {
+  const info = svcInfo;
+  $("svcName").textContent = info ? info.name : "（讀不到設定）";
+  if (info) setTag($("svcTag"), info); else $("svcTag").textContent = "";
+
+  $("confirmSvc").textContent = info ? info.name : "（讀不到設定）";
+  if (info) setTag($("confirmTag"), info); else $("confirmTag").textContent = "";
+  $("confirmDetail").textContent = info ? info.detail : "";
+  $("confirmSvcBox").classList.toggle("paid", !!(info && info.paid));
+  const warn = info ? (info.block || info.warn) : "讀不到目前的設定，請重新開啟 app。";
+  $("confirmWarn").textContent = warn;
+  $("confirmWarn").hidden = !warn;
+  $("startBtn").disabled = !info || !!info.block;
 }
 
 /* ---------- 設定 ---------- */
@@ -178,13 +244,30 @@ async function saveConfig() {
 }
 
 /* ---------- 翻譯 ---------- */
-async function startTranslate(file) {
+function fmtSize(n) {
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+}
+
+// 選好檔案不立刻翻：先停在確認畫面，看清楚翻譯服務再按「開始翻譯」
+async function selectFile(file) {
   if (!/\.(epub|pdf)$/i.test(file.name)) {
     showError("只支援 .epub 與 .pdf 檔案");
     return;
   }
+  pendingFile = file;
+  $("confirmName").textContent = file.name;
+  $("confirmSize").textContent = fmtSize(file.size);
+  $("startBtn").disabled = true;          // 讀到最新設定之前不能按
+  show("confirmCard");
+  await refreshServiceInfo();
+}
+
+async function startTranslate(file) {
+  await refreshServiceInfo();             // 以按下當時的設定為準
+  if (!svcInfo || svcInfo.block) { show("confirmCard"); return; }
   show("jobCard");
   $("jobName").textContent = file.name;
+  $("jobSvc").textContent = "翻譯服務：" + svcInfo.name + "（" + svcInfo.tag + "）";
   $("barFill").style.width = "0%";
   $("jobStage").textContent = "上傳中…";
   $("jobMsg").textContent = "";
@@ -256,7 +339,7 @@ $("dropzone").addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileInput").click(); }
 });
 $("fileInput").addEventListener("change", (e) => {
-  if (e.target.files[0]) startTranslate(e.target.files[0]);
+  if (e.target.files[0]) selectFile(e.target.files[0]);
   e.target.value = "";
 });
 for (const ev of ["dragenter", "dragover"]) {
@@ -267,20 +350,28 @@ for (const ev of ["dragenter", "dragover"]) {
 for (const ev of ["dragleave", "drop"]) {
   $("dropzone").addEventListener(ev, () => $("dropzone").classList.remove("over"));
 }
-$("dropzone").addEventListener("drop", (e) => {
+// 整個視窗都接受拖放（確認畫面也能直接換檔）；沒攔下的話 WebView 會直接開啟那個檔案
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
   e.preventDefault();
-  const f = e.dataTransfer.files[0];
-  if (f) startTranslate(f);
+  if (!$("jobCard").hidden) return;      // 翻譯中不接受新檔案
+  const f = e.dataTransfer && e.dataTransfer.files[0];
+  if (f) selectFile(f);
 });
 
-$("settingsBtn").addEventListener("click", async () => {
+$("startBtn").addEventListener("click", () => { if (pendingFile) startTranslate(pendingFile); });
+$("confirmOther").addEventListener("click", () => $("fileInput").click());
+async function openSettings() {
   $("saveMsg").textContent = "";
   await loadConfig();
+  $("settings").returnValue = "";        // 否則按 Esc 關閉會沿用上次的「儲存」
   $("settings").showModal();
-});
-$("errSettings").addEventListener("click", async () => {
-  await loadConfig(); $("settings").showModal();
-});
+}
+$("svcChange").addEventListener("click", openSettings);
+$("confirmChange").addEventListener("click", openSettings);
+
+$("settingsBtn").addEventListener("click", openSettings);
+$("errSettings").addEventListener("click", openSettings);
 $("service").addEventListener("change", () => {
   applyServiceVisibility();
   suggestRpmForService();
@@ -312,6 +403,7 @@ async function loadKeyHint() {
 
 $("settings").addEventListener("close", async () => {
   if ($("settings").returnValue === "save") await saveConfig();
+  await refreshServiceInfo();            // 提醒列與確認畫面跟著更新
 });
 $("saveBtn").addEventListener("click", () => { $("settings").returnValue = "save"; });
 
@@ -323,7 +415,13 @@ $("revealBtn").addEventListener("click", async () => {
   // 結果卡片顯示時 currentJob 已清空，改用最後一次的輸出路徑
   if (lastJobId) await api("/api/reveal?id=" + lastJobId);
 });
-$("againBtn").addEventListener("click", () => show("dropzone"));
-$("errAgain").addEventListener("click", () => show("dropzone"));
+$("againBtn").addEventListener("click", () => { pendingFile = null; show("dropzone"); });
+// 再試一次：回到同一個檔案的確認畫面（被限流後重跑會從中斷處接續），沒有檔案才回首頁
+$("errAgain").addEventListener("click", async () => {
+  if (pendingFile) { show("confirmCard"); await refreshServiceInfo(); }
+  else show("dropzone");
+});
+
+refreshServiceInfo();
 
 $("revealCfg").addEventListener("click", () => api("/api/reveal_config", { method: "POST" }));

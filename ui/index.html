@@ -13,6 +13,14 @@
 </header>
 
 <main>
+  <!-- 隨時看得到現在用哪個翻譯服務，避免選錯而白花 API 費用 -->
+  <div id="svcBar" class="svc-bar">
+    <span class="svc-label">目前翻譯服務：</span>
+    <strong id="svcName">讀取中…</strong>
+    <span id="svcTag" class="svc-tag"></span>
+    <button id="svcChange" class="ghost small-btn" type="button">變更</button>
+  </div>
+
   <section id="dropzone" tabindex="0" role="button"
            aria-label="選擇或拖放 ePub 或 PDF 檔案">
     <div class="dz-icon" aria-hidden="true">📖</div>
@@ -22,6 +30,24 @@
     <input type="file" id="fileInput" accept=".epub,.pdf" hidden>
   </section>
 
+  <!-- 選好檔案先停在這裡：確認翻譯服務後，按「開始翻譯」才會送出 -->
+  <section id="confirmCard" hidden>
+    <div class="job-head">
+      <strong id="confirmName"></strong>
+      <span id="confirmSize" class="muted small"></span>
+    </div>
+    <div id="confirmSvcBox" class="svc-box">
+      <div>將使用：<strong id="confirmSvc"></strong> <span id="confirmTag" class="svc-tag"></span></div>
+      <p id="confirmDetail" class="muted small"></p>
+      <p id="confirmWarn" class="err small" hidden></p>
+    </div>
+    <div class="row">
+      <button id="startBtn" type="button">開始翻譯</button>
+      <button id="confirmChange" class="ghost" type="button">變更翻譯服務</button>
+      <button id="confirmOther" class="ghost" type="button">換一個檔案</button>
+    </div>
+  </section>
+
   <section id="jobCard" hidden>
     <div class="job-head">
       <strong id="jobName"></strong>
@@ -29,6 +55,7 @@
     </div>
     <div class="bar"><div id="barFill"></div></div>
     <p id="jobStage" class="muted"></p>
+    <p id="jobSvc" class="muted small"></p>
     <p id="jobMsg" class="muted small"></p>
   </section>
 

@@ -121,6 +121,69 @@ r = run_js("return JSON.stringify({accept: document.getElementById('fileInput').
 check("選檔接受 .pdf", ".pdf" in r.get("accept", ""), str(r))
 check("拖放區文字提到 PDF", "PDF" in r.get("text", ""), str(r))
 
+print("6. 翻譯服務提醒；選好檔案不立刻翻，按「開始翻譯」才送出")
+def ui():
+    return run_js("""
+      await new Promise(r => setTimeout(r, 300));
+      const t = id => document.getElementById(id);
+      return JSON.stringify({
+        bar: t('svcBar').hidden ? null : t('svcName').textContent + '|' + t('svcTag').textContent,
+        barPaid: t('svcTag').classList.contains('paid'),
+        confirm: !t('confirmCard').hidden, drop: !t('dropzone').hidden, job: !t('jobCard').hidden,
+        name: t('confirmName').textContent, svc: t('confirmSvc').textContent,
+        tag: t('confirmTag').textContent, detail: t('confirmDetail').textContent,
+        warn: t('confirmWarn').hidden ? '' : t('confirmWarn').textContent,
+        start: !t('startBtn').disabled, jobSvc: t('jobSvc').textContent});
+    """)
+def set_cfg(**kw):
+    return run_js("const x = await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},"
+                  " body: JSON.stringify(cfg)}); await refreshServiceInfo(); return JSON.stringify({s: x.status})",
+                  {"cfg": kw})
+run_js("show('dropzone'); await refreshServiceInfo(); return '{}'")
+u = ui()
+check("首頁顯示目前翻譯服務：Google 翻譯（免費）", u.get("bar") == "Google 翻譯|免費" and not u.get("barPaid"), str(u))
+
+n_epub = len(started)
+r = run_js("""
+  const dt = new DataTransfer();
+  dt.items.add(new File([new Uint8Array([80,75,3,4])], '拖進來.epub'));
+  document.dispatchEvent(new DragEvent('drop', {dataTransfer: dt, bubbles: true, cancelable: true}));
+  return JSON.stringify({ok: true});
+""")
+u = ui()
+check("拖放檔案後停在確認畫面", u.get("confirm") and not u.get("drop") and not u.get("job"), str(u))
+check("確認畫面顯示檔名與將使用的服務", u.get("name") == "拖進來.epub" and u.get("svc") == "Google 翻譯"
+      and u.get("tag") == "免費", str(u))
+check("確認畫面時頂端提醒列不重複顯示", u.get("bar") is None, str(u))
+time.sleep(1.0); pump(lambda: False, 0.5)
+check("沒有按「開始翻譯」就不會送出", len(started) == n_epub, f"{len(started)} vs {n_epub}")
+check("Google 時「開始翻譯」可以按", u.get("start"), str(u))
+
+# API：沒選模型 → 不能開始；選了模型、沒金鑰 → 可以開始但提醒
+set_cfg(service="openai-compatible", base_url="https://api.x.ai/v1", model="")
+u = ui()
+check("API 會標示「依用量計費」", u.get("tag") == "依用量計費" and "Grok" in u.get("svc", ""), str(u))
+check("API 沒選模型時不能開始，並說明原因", not u.get("start") and "模型" in u.get("warn", ""), str(u))
+set_cfg(model="grok-test")
+u = ui()
+check("選了模型後可以開始；服務名稱含供應商與模型",
+      u.get("start") and u.get("svc") == "API・Grok（xAI）・grok-test", str(u))
+check("沒存金鑰時提醒（但不擋）", "金鑰" in u.get("warn", ""), str(u))
+run_js("show('dropzone'); return '{}'")
+u = ui()
+check("首頁提醒列也換成 API（計費標示）", (u.get("bar") or "").startswith("API・Grok") and u.get("barPaid"), str(u))
+set_cfg(service="google-free")
+
+# 再選一次檔案 → 按開始 → 才送出
+run_js("""selectFile(new File([new Uint8Array([80,75,3,4])], '按了才翻.epub')); return '{}'""")
+ui()
+run_js("document.getElementById('startBtn').click(); return '{}'")
+pump(lambda: len(started) > n_epub, 5)
+check("按「開始翻譯」後才送出", len(started) == n_epub + 1 and started[-1].name == "按了才翻.epub",
+      str([p.name for p in started[n_epub:]]))
+u = ui()
+check("翻譯中顯示使用的服務", "Google 翻譯" in u.get("jobSvc", ""), str(u))
+
 httpd.shutdown()
 print()
 print("全部通過 ✅" if not fails else f"有 {len(fails)} 項失敗 ❌")
