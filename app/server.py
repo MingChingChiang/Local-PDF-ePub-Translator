@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine import config as cfgmod
 from engine.epub import EpubError, EpubTranslator
+from engine.cache import CachedBackend, TranslationCache
 from engine.translators import TranslationError, make_backend
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -57,7 +58,12 @@ def _job(jid: str) -> dict | None:
 def run_epub_job(jid: str, src: Path, cfg: dict):
     try:
         _update(jid, state="running", stage="準備中", percent=1.0)
-        backend = make_backend(cfgmod.backend_config(cfg))
+        raw = make_backend(cfgmod.backend_config(cfg))
+        # 快取：被限流或中途失敗後重跑時，已翻好的段落不再送出請求
+        backend = CachedBackend(raw, TranslationCache(
+            service=str(cfg.get("service") or ""),
+            target_lang=str(cfg.get("target_lang") or ""),
+            model=str(cfg.get("model") or "")))
 
         def progress(**kw):
             stage = kw.get("stage")
@@ -68,6 +74,11 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
                         message=kw.get("name", ""))
             elif stage == "block":
                 _update(jid, message=f"{kw.get('name','')}：段落 {cur}/{tot}")
+            elif stage == "waiting":
+                # 讓使用者知道是在等冷卻，不是當掉了
+                mins = max(1, round(kw.get("seconds", 0) / 60))
+                _update(jid, stage=f"等待中（約 {mins} 分鐘）",
+                        message=f"{kw.get('reason','')}，稍後自動繼續")
 
         def should_stop():
             j = _job(jid)
@@ -83,10 +94,16 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
         tr = EpubTranslator(backend, batch_size=int(cfg.get("batch_size") or 20),
                             progress=progress, should_stop=should_stop)
         stats = tr.translate(src, out)
+        msg = f"{stats.files} 個檔案、{stats.blocks} 個段落"
+        if stats.failed_blocks:
+            msg += f"（{stats.failed_blocks} 段未翻譯，維持原文）"
+        if backend.hits:
+            msg += f"，{backend.hits} 段取自快取"
         _update(jid, state="done", percent=100.0, stage="完成",
                 output=str(out), blocks=stats.blocks,
-                requests=backend.usage.requests,
-                message=f"{stats.files} 個檔案、{stats.blocks} 個段落")
+                failed_blocks=stats.failed_blocks,
+                cached=backend.hits,
+                requests=backend.usage.requests, message=msg)
     except (EpubError, TranslationError) as e:
         _update(jid, state="error", error=str(e), stage="失敗")
     except Exception as e:                      # noqa: BLE001

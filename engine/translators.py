@@ -30,6 +30,10 @@ class FatalTranslationError(TranslationError):
     """設定或認證問題：重試也沒用，應該立刻中止整個工作。"""
 
 
+class TransientError(TranslationError):
+    """伺服器端暫時性錯誤（5xx）：通常是過載的前兆，退避後可重試。"""
+
+
 class RateLimitError(TranslationError):
     """暫時性的速率限制：可以退避後重試。"""
 
@@ -92,6 +96,9 @@ class GoogleFreeBackend(BaseBackend):
             raise RateLimitError(
                 "Google 免費端點暫時擋下請求（429）。請降低速率或改用 API。"
             )
+        if r.status_code >= 500:
+            # 免費端點過載時先回 5xx，這通常是被擋下的前兆
+            raise TransientError(f"Google 端點暫時無法回應（{r.status_code}）")
         r.raise_for_status()
         data = r.json()
         self.usage.requests += 1
@@ -186,6 +193,8 @@ class OpenAICompatBackend(BaseBackend):
                 "找不到端點或模型（404）。請檢查 Base URL 與模型名稱。")
         if r.status_code == 429:
             raise RateLimitError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。")
+        if r.status_code >= 500:
+            raise TransientError(f"API 伺服器暫時無法回應（{r.status_code}）")
         r.raise_for_status()
         self.usage.requests += 1
         self.usage.chars += len(user)

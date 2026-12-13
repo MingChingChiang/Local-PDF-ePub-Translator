@@ -9,13 +9,15 @@ import logging
 import posixpath
 import re
 import shutil
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from lxml import etree
 
-from engine.translators import FatalTranslationError, RateLimitError
+from engine.translators import (FatalTranslationError, RateLimitError,
+                                TransientError)
 
 log = logging.getLogger(__name__)
 
@@ -143,21 +145,48 @@ def collect_blocks(root) -> list:
 class EpubTranslator:
     # 連續這麼多批次都失敗就放棄，不要整本書跑完才說全部沒翻到
     MAX_CONSECUTIVE_FAILURES = 3
-    RATE_LIMIT_RETRIES = 4
+    # 被限流時的等待階梯（秒）。免費端點的冷卻是以分鐘計的，
+    # 等幾秒就放棄會把前面幾百次請求的成果全部丟掉。
+    RATE_LIMIT_WAITS = (60, 120, 300, 600)
+    TRANSIENT_WAITS = (5, 15, 45)
 
     def __init__(self, backend, batch_size: int = 20,
-                 progress=None, should_stop=None):
+                 progress=None, should_stop=None, sleep=None):
         self.backend = backend
         self.batch_size = batch_size
         self.progress = progress or (lambda **kw: None)
         self.should_stop = should_stop or (lambda: False)
+        self._sleep = sleep or time.sleep      # 測試可注入，不必真的等
         self.stats = EpubStats()
         self._consecutive_failures = 0
 
+    def _wait(self, seconds: int, why: str) -> None:
+        """分段睡眠，讓「取消」在等待期間仍然有效，並回報進度。"""
+        self.progress(stage="waiting", seconds=seconds, reason=why)
+        left = seconds
+        while left > 0:
+            if self.should_stop():
+                raise EpubError("已取消")
+            step = min(5, left)
+            self._sleep(step)
+            left -= step
+
+    def _slow_down(self) -> None:
+        """遇到限流就降速；這是被擋下之前的早期訊號。"""
+        bk = getattr(self.backend, "backend", self.backend)
+        rpm = getattr(bk, "rpm", None)
+        if rpm and rpm > 10:
+            bk.rpm = max(10, int(rpm * 0.5))
+            log.info("降速：%d → %d RPM", rpm, bk.rpm)
+
     def _translate_chunk(self, chunk: list[str]) -> list[str]:
-        """翻一批。致命錯誤直接往上拋；429 退避重試；其他錯誤記錄後留原文。"""
-        import time as _time
-        for attempt in range(self.RATE_LIMIT_RETRIES):
+        """翻一批。
+
+        致命錯誤立刻往上拋；429／5xx 退避重試並降速；
+        其他錯誤記錄後留原文，連續失敗才中止。
+        """
+        rl = tr = 0
+        while True:
             if self.should_stop():
                 raise EpubError("已取消")
             try:
@@ -165,13 +194,22 @@ class EpubTranslator:
                 self._consecutive_failures = 0
                 return out
             except FatalTranslationError:
-                raise                       # 金鑰／網址錯誤：立刻停，別浪費時間
+                raise                       # 金鑰／網址錯誤：立刻停
             except RateLimitError:
-                if attempt == self.RATE_LIMIT_RETRIES - 1:
+                if rl >= len(self.RATE_LIMIT_WAITS):
                     raise
-                wait = 2 ** attempt * 3
-                log.warning("速率限制，%d 秒後重試（第 %d 次）", wait, attempt + 1)
-                _time.sleep(wait)
+                self._slow_down()
+                self._wait(self.RATE_LIMIT_WAITS[rl], "被限流，等待冷卻")
+                rl += 1
+            except TransientError:
+                if tr >= len(self.TRANSIENT_WAITS):
+                    self._consecutive_failures += 1
+                    if self._consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES:
+                        raise EpubError("伺服器持續無法回應，已中止")
+                    return [""] * len(chunk)
+                self._slow_down()
+                self._wait(self.TRANSIENT_WAITS[tr], "伺服器暫時無法回應")
+                tr += 1
             except Exception as e:          # noqa: BLE001
                 log.warning("批次翻譯失敗：%s", e)
                 self._consecutive_failures += 1
