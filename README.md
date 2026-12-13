@@ -7,6 +7,16 @@
 | **ePub** | ✅ 可用 | Google 免費端點／任何 OpenAI 相容 API |
 | **PDF** | 🚧 製作中 | 同上（保留原始排版） |
 
+## 介面
+
+這是一個真正的 macOS 視窗（AppKit + WKWebView），有自己的 Dock 圖示
+與選單列，⌘Q 會一併結束背景伺服器。介面內容由系統內建的 WebKit
+繪製——許多 Mac app 都是這樣做的——因此沿用 `ui/` 下的 HTML。
+
+WKWebView 不像瀏覽器那樣免費提供下列功能，`app/gui.py` 逐一補上：
+選單列（少了「編輯」選單就無法用 ⌘V 貼上 API 金鑰）、
+`<input type="file">` 的 NSOpenPanel、外部連結改用預設瀏覽器開啟。
+
 ## 圖示
 
 `APP_ICON.jpeg`（2048×2048）會在 `./build-app.sh` 時自動轉成 `.icns`。

@@ -89,39 +89,19 @@ cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
 # 由 .app 雙擊啟動。專案目錄寫在下一行（建置時填入）。
 PROJECT="__PROJECT__"
 VENV="$PROJECT/.venv/bin/python"
-LOG="$HOME/Library/Logs/DocumentTranslator.log"
-mkdir -p "$(dirname "$LOG")"
 
 if [ ! -x "$VENV" ]; then
-  osascript -e 'display alert "找不到 Python 環境" message "請先在專案目錄執行 ./setup.sh" as critical'
+  osascript -e 'display alert "尚未安裝環境" message "請先在專案目錄執行 ./setup.sh"'
   exit 1
 fi
 
-# 啟動伺服器（只啟動一次），它會把網址印到 log
-: > "$LOG.url"
-"$VENV" "$PROJECT/app/server.py" > "$LOG.url" 2>>"$LOG" &
-SERVER_PID=$!
-echo "$SERVER_PID" > /tmp/doctrans.pid
+# 圖示路徑傳給 GUI：行程是 venv 的 python，不指定的話
+# Dock 會顯示 Python 的火箭而不是這個 app 的圖示。
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export DT_ICNS="$HERE/../Resources/AppIcon.icns"
 
-# 等伺服器印出網址（最多 15 秒）
-URL=""
-for _ in $(seq 1 60); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
-  URL=$(grep -m1 -o 'http://127.0.0.1:[0-9]*/?token=[A-Za-z0-9_-]*' "$LOG.url" || true)
-  [ -n "$URL" ] && break
-  sleep 0.25
-done
-
-if [ -z "$URL" ]; then
-  osascript -e 'display alert "啟動失敗" message "請查看 ~/Library/Logs/DocumentTranslator.log" as critical'
-  kill "$SERVER_PID" 2>/dev/null
-  exit 1
-fi
-
-cat "$LOG.url" >> "$LOG"
-open "$URL"
-# 伺服器結束時 app 才結束
-wait "$SERVER_PID"
+# exec：讓視窗行程取代這個 shell，⌘Q 才會真的結束整個 app（含伺服器）
+exec "$VENV" "$PROJECT/app/gui.py"
 LAUNCH
 
 # 把專案路徑寫進啟動器
