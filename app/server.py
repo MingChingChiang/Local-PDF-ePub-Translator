@@ -142,6 +142,31 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("X-Token") == TOKEN)
 
     # ---------- GET ----------
+    def do_HEAD(self):
+        """WKWebView 會送 HEAD／OPTIONS，BaseHTTPRequestHandler 預設回 501。
+
+        在瀏覽器裡看不到這個問題，是因為 Safari 不送這些請求；
+        換成原生視窗之後才會踩到。
+        """
+        u = urlparse(self.path)
+        if u.path in ("/", "/index.html"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_OPTIONS(self):
+        # 本機單一來源，不需要跨來源授權；回報允許的方法即可。
+        self.send_response(204)
+        self.send_header("Allow", "GET, HEAD, POST, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)

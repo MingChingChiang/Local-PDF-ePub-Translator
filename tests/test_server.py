@@ -102,5 +102,31 @@ check("404", req("/api/nope")[0], 404)
 
 httpd.shutdown()
 print()
+# --- WKWebView 會送、瀏覽器不會送的請求 ---
+def test_head_and_options():
+    """原生視窗用 WKWebView，它會送 HEAD／OPTIONS。
+
+    BaseHTTPRequestHandler 預設對這兩者回 501，在 Safari 裡看不出來，
+    換成原生視窗才會踩到。
+    """
+    import http.client
+    httpd, port = S.serve(0)
+    import threading
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("HEAD", "/"); r = c.getresponse(); r.read()
+        assert r.status == 200, f"HEAD / 回了 {r.status}（應為 200）"
+        c.request("OPTIONS", "/api/config"); r = c.getresponse(); r.read()
+        assert r.status in (200, 204), f"OPTIONS 回了 {r.status}"
+        print("  PASS HEAD / → 200")
+        print("  PASS OPTIONS /api/config → 204")
+    finally:
+        httpd.shutdown()
+
+print("\n11. WKWebView 的 HEAD／OPTIONS 不會回 501")
+test_head_and_options()
+
+
 print("全部通過 ✅" if not fails else f"有 {len(fails)} 項失敗 ❌")
 sys.exit(1 if fails else 0)
