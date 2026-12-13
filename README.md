@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="160" alt="文件翻譯器圖示"></p>
+
 # 文件翻譯器（Document Translator）
 
 把 ePub 電子書與 PDF 翻譯成雙語對照版本的 macOS app。
@@ -111,8 +113,9 @@ tests/      測試（全部使用本機假 API，不連真實翻譯服務）
 測試不會讀寫你真正的設定、快取或 PDF 引擎資料夾：它們用 `DT_CONFIG_DIR`、`DT_CACHE_DIR`、
 `DT_PDF_ENGINE_HOME` 改到暫存目錄。
 
-圖示來源是 `APP_ICON.jpeg`（作者以 Google Gemini 生成），`build-app.sh` 會自動轉成 `.icns`，並裁掉外圈留白
-（macOS 會自己套圓角遮罩）。
+圖示由作者以 Google Gemini 生成。來源檔是 `image.jpeg`（已去背、圓角），缺檔時改用 `APP_ICON.jpeg`；
+`build-app.sh` 會自動轉成 `.icns`，用 `APP_ICON.jpeg` 時還會裁掉外圈留白（macOS 會自己套圓角遮罩）。
+`docs/` 裡是 README 用的小圖示與 GitHub 社群預覽圖。
 
 ## 限制
 
