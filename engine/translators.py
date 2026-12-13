@@ -1,0 +1,247 @@
+"""翻譯後端：Google 免費端點與任意 OpenAI 相容 API。
+
+沿用 Local_Translator 擴充功能驗證過的作法：
+- Google 走 translate_a/single?client=gtx（實測可用；pdf2zh-next 內建的
+  translate.google.com/m 已被 Google 擋下，回 429）
+- LLM 走 /chat/completions，批次以 JSON {"t":[...]} 回傳，數量不符就退回逐句
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+
+import requests
+
+log = logging.getLogger(__name__)
+
+GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+# Google 單次請求的安全長度上限（實際限制約 5000，留餘裕）
+GOOGLE_MAX_CHARS = 4500
+
+
+class TranslationError(RuntimeError):
+    pass
+
+
+@dataclass
+class Usage:
+    """累計用量，讓介面能顯示「這份文件花了多少」。"""
+    requests: int = 0
+    chars: int = 0
+
+
+class BaseBackend:
+    name = "base"
+
+    def __init__(self, target_lang: str = "zh-TW", rpm: int = 0):
+        self.target_lang = target_lang
+        self.usage = Usage()
+        # rpm=0 代表不限制；否則換算成每次請求的最小間隔
+        self._interval = 60.0 / rpm if rpm and rpm > 0 else 0.0
+        self._next_slot = 0.0
+
+    def _pace(self):
+        if self._interval <= 0:
+            return
+        now = time.monotonic()
+        wait = self._next_slot - now
+        if wait > 0:
+            time.sleep(wait)
+            now = time.monotonic()
+        self._next_slot = max(now, self._next_slot) + self._interval
+
+    def translate_batch(self, texts: list[str]) -> list[str]:
+        raise NotImplementedError
+
+
+class GoogleFreeBackend(BaseBackend):
+    """Google 翻譯網頁版的非官方免費端點。不需 API key、不花錢。
+
+    沒有批次 API，因此逐段送出；用 rpm 控制速率避免被擋。
+    """
+
+    name = "google-free"
+
+    def __init__(self, target_lang: str = "zh-TW", rpm: int = 0, session=None):
+        # 免費端點容易因為爆量被擋，預設給一個保守的速率
+        super().__init__(target_lang, rpm if rpm else 60)
+        self.session = session or requests.Session()
+
+    def _one(self, text: str) -> str:
+        self._pace()
+        r = self.session.get(
+            GOOGLE_ENDPOINT,
+            params={
+                "client": "gtx", "sl": "auto", "tl": self.target_lang,
+                "dt": "t", "q": text,
+            },
+            timeout=30,
+        )
+        if r.status_code == 429:
+            raise TranslationError(
+                "Google 免費端點暫時擋下請求（429）。請降低速率或改用 API。"
+            )
+        r.raise_for_status()
+        data = r.json()
+        self.usage.requests += 1
+        self.usage.chars += len(text)
+        return "".join(seg[0] for seg in data[0] if seg and seg[0])
+
+    def translate_batch(self, texts: list[str]) -> list[str]:
+        out = []
+        for t in texts:
+            if not t.strip():
+                out.append(t)
+                continue
+            # 過長的段落要切開，否則端點會截斷
+            if len(t) <= GOOGLE_MAX_CHARS:
+                out.append(self._one(t))
+            else:
+                parts, buf = [], ""
+                for sent in re.split(r"(?<=[。．.!?！？\n])", t):
+                    if len(buf) + len(sent) > GOOGLE_MAX_CHARS and buf:
+                        parts.append(self._one(buf))
+                        buf = sent
+                    else:
+                        buf += sent
+                if buf:
+                    parts.append(self._one(buf))
+                out.append("".join(parts))
+        return out
+
+
+class OpenAICompatBackend(BaseBackend):
+    """任何 OpenAI 相容端點（Gemini / Grok / OpenAI / DeepSeek …）。"""
+
+    name = "openai-compatible"
+
+    DEFAULT_PROMPT = (
+        "你是專業翻譯。將使用者提供的每個片段翻譯成{lang}。"
+        "保持原意與語氣，不要增刪內容，不要加註解。"
+        "專有名詞、程式碼、數學式維持原樣。"
+    )
+
+    def __init__(self, base_url: str, model: str, api_key: str = "",
+                 target_lang: str = "zh-TW", rpm: int = 0,
+                 lang_label: str = "台灣繁體中文", session=None,
+                 system_prompt: str = "", temperature: float = 0.3):
+        super().__init__(target_lang, rpm)
+        self.base_url = (base_url or "").strip().rstrip("/")
+        self.base_url = re.sub(r"/chat/completions$", "", self.base_url)
+        if not self.base_url:
+            raise TranslationError("尚未設定 API Base URL")
+        self.model = model
+        self.api_key = api_key
+        self.lang_label = lang_label
+        self.temperature = temperature
+        self.system_prompt = system_prompt or self.DEFAULT_PROMPT.format(lang=lang_label)
+        self.session = session or requests.Session()
+
+    def _headers(self):
+        h = {"Content-Type": "application/json"}
+        if self.api_key:
+            h["Authorization"] = f"Bearer {self.api_key}"
+        return h
+
+    def _chat(self, system: str, user: str, json_mode: bool) -> str:
+        self._pace()
+        body = {
+            "model": self.model,
+            "stream": False,
+            "temperature": self.temperature,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = self.session.post(
+            f"{self.base_url}/chat/completions",
+            headers=self._headers(), json=body, timeout=180,
+        )
+        # 部分端點不吃 response_format，被拒時不帶該欄位重試一次
+        if json_mode and r.status_code in (400, 422):
+            body.pop("response_format", None)
+            r = self.session.post(
+                f"{self.base_url}/chat/completions",
+                headers=self._headers(), json=body, timeout=180,
+            )
+        if r.status_code == 401:
+            raise TranslationError("API 金鑰無效或未設定（401）")
+        if r.status_code == 429:
+            raise TranslationError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。")
+        r.raise_for_status()
+        self.usage.requests += 1
+        self.usage.chars += len(user)
+        return r.json()["choices"][0]["message"]["content"]
+
+    @staticmethod
+    def _strip_think(s: str) -> str:
+        """清掉思考型模型的 <think> 區塊。"""
+        return re.sub(r"<think>.*?</think>", "", s, flags=re.S).strip()
+
+    @staticmethod
+    def _extract_json(s: str):
+        s = OpenAICompatBackend._strip_think(s)
+        s = re.sub(r"^```(?:json)?|```$", "", s.strip(), flags=re.M).strip()
+        try:
+            return json.loads(s)
+        except json.JSONDecodeError:
+            m = re.search(r"\{.*\}", s, re.S)
+            if not m:
+                return None
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                return None
+
+    def translate_batch(self, texts: list[str]) -> list[str]:
+        idx = [i for i, t in enumerate(texts) if t.strip()]
+        if not idx:
+            return list(texts)
+        payload = [texts[i] for i in idx]
+
+        system = (
+            f"{self.system_prompt}\n"
+            '只輸出 JSON：{"t":["譯文1","譯文2",...]}，'
+            "陣列長度必須與輸入片段數完全相同，順序一致。"
+        )
+        user = json.dumps({"segments": payload}, ensure_ascii=False)
+        parsed = self._extract_json(self._chat(system, user, json_mode=True))
+
+        out = list(texts)
+        got = parsed.get("t") if isinstance(parsed, dict) else None
+        if isinstance(got, list) and len(got) == len(payload):
+            for i, v in zip(idx, got):
+                out[i] = str(v)
+            return out
+
+        # 數量對不上就逐句翻，寧可慢也不要錯位
+        log.warning("批次回傳數量不符，退回逐句翻譯（%d 段）", len(payload))
+        single_sys = f"{self.system_prompt}\n只輸出譯文本身，不要任何額外說明。"
+        for i in idx:
+            out[i] = self._strip_think(self._chat(single_sys, texts[i], json_mode=False))
+        return out
+
+
+def make_backend(cfg: dict) -> BaseBackend:
+    """依設定建立後端。cfg 來自設定頁／TOML。"""
+    service = (cfg.get("service") or "google-free").strip()
+    target = cfg.get("target_lang") or "zh-TW"
+    rpm = int(cfg.get("rpm") or 0)
+    if service == "google-free":
+        return GoogleFreeBackend(target_lang=target, rpm=rpm)
+    if service in ("openai-compatible", "custom"):
+        return OpenAICompatBackend(
+            base_url=cfg.get("base_url", ""),
+            model=cfg.get("model", ""),
+            api_key=cfg.get("api_key", ""),
+            target_lang=target, rpm=rpm,
+            lang_label=cfg.get("lang_label", "台灣繁體中文"),
+            system_prompt=cfg.get("system_prompt", ""),
+        )
+    raise TranslationError(f"未知的翻譯服務：{service}")
