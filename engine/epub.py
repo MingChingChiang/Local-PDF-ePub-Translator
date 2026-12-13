@@ -15,11 +15,18 @@ from pathlib import Path
 
 from lxml import etree
 
+from engine.translators import FatalTranslationError, RateLimitError
+
 log = logging.getLogger(__name__)
 
 # 會被翻譯的區塊元素
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dd", "dt",
               "blockquote", "figcaption", "td", "th", "caption"}
+# 這些標籤若在旁邊插入同類兄弟節點會破壞結構
+# （td/th 多一欄、li 多一項、dt/dd 定義清單錯亂），改為插在元素「內部」
+INSIDE_TAGS = {"td", "th", "li", "dt", "dd", "caption", "figcaption"}
+# 標題插在旁邊會多出一個目錄項目，改用 p
+HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 # 這些底下的文字一律不動
 SKIP_TAGS = {"script", "style", "pre", "code", "kbd", "samp", "svg", "math"}
 XHTML_EXT = {".xhtml", ".html", ".htm"}
@@ -35,8 +42,28 @@ BILINGUAL_CSS = """
 """
 
 
+def _parse_doc(path: Path):
+    """優先用 XML 解析。
+
+    ePub 內文必須是合法 XML；用 HTML parser 讀會把 <a id="x"/> 這種
+    自閉合標籤當成未閉合，吞掉後面的內容。XML 失敗才退回 HTML 容錯模式。
+    """
+    xml_parser = etree.XMLParser(resolve_entities=False, recover=False)
+    try:
+        return etree.parse(str(path), xml_parser), True
+    except etree.XMLSyntaxError:
+        return etree.parse(str(path), etree.HTMLParser(recover=True)), False
+
+
 class EpubError(RuntimeError):
     pass
+
+
+@dataclass
+class EpubEstimate:
+    blocks: int = 0
+    chars: int = 0
+    files: int = 0
 
 
 @dataclass
@@ -44,6 +71,7 @@ class EpubStats:
     files: int = 0
     blocks: int = 0
     chars: int = 0
+    failed_blocks: int = 0      # 翻譯失敗、維持原文的段落數
 
 
 def _localname(tag) -> str:
@@ -62,16 +90,31 @@ def _has_skipped_ancestor(el) -> bool:
 
 
 def _block_text(el) -> str:
-    """取區塊的可見文字；跳過 script/code 等。"""
+    """取區塊的可見文字。
+
+    行內 code 的「內容」不翻，但它後面的 tail 仍屬於這一段，
+    必須保留，否則 <p>Call <code>f()</code> to start.</p> 只會送出 "Call"。
+    """
     parts = []
+    skipping_root = None
     for node in el.iter():
         if not isinstance(node.tag, str):
-            continue           # 註解／PI
+            continue                       # 註解／PI
+        if skipping_root is not None:
+            # 還在被跳過的子樹裡：內容不取，但離開時要接回 tail
+            if skipping_root in node.iterancestors() or node is skipping_root:
+                if node.tail and node is not el:
+                    parts.append(node.tail)
+                continue
+            skipping_root = None
         if _localname(node.tag) in SKIP_TAGS:
+            skipping_root = node
+            # 跳過內容，但保留它後面的文字
+            if node.tail and node is not el:
+                parts.append(node.tail)
             continue
         if node.text:
             parts.append(node.text)
-        # tail 屬於父層，但若該節點被跳過，tail 仍要算進來
         if node is not el and node.tail:
             parts.append(node.tail)
     return re.sub(r"\s+", " ", "".join(parts)).strip()
@@ -80,6 +123,7 @@ def _block_text(el) -> str:
 def collect_blocks(root) -> list:
     """找出要翻譯的區塊，排除巢狀（例如 li 裡的 p 只取外層一次）。"""
     out = []
+    chosen = set()                      # set 查找，長章節不會變成 O(n²)
     for el in root.iter():
         if not isinstance(el.tag, str):
             continue
@@ -88,14 +132,19 @@ def collect_blocks(root) -> list:
         if _has_skipped_ancestor(el):
             continue
         # 若祖先已被選入，略過，避免重複翻譯同一段文字
-        if any(a in out for a in el.iterancestors()):
+        if any(id(a) in chosen for a in el.iterancestors()):
             continue
         if _block_text(el):
             out.append(el)
+            chosen.add(id(el))
     return out
 
 
 class EpubTranslator:
+    # 連續這麼多批次都失敗就放棄，不要整本書跑完才說全部沒翻到
+    MAX_CONSECUTIVE_FAILURES = 3
+    RATE_LIMIT_RETRIES = 4
+
     def __init__(self, backend, batch_size: int = 20,
                  progress=None, should_stop=None):
         self.backend = backend
@@ -103,6 +152,63 @@ class EpubTranslator:
         self.progress = progress or (lambda **kw: None)
         self.should_stop = should_stop or (lambda: False)
         self.stats = EpubStats()
+        self._consecutive_failures = 0
+
+    def _translate_chunk(self, chunk: list[str]) -> list[str]:
+        """翻一批。致命錯誤直接往上拋；429 退避重試；其他錯誤記錄後留原文。"""
+        import time as _time
+        for attempt in range(self.RATE_LIMIT_RETRIES):
+            if self.should_stop():
+                raise EpubError("已取消")
+            try:
+                out = self.backend.translate_batch(chunk)
+                self._consecutive_failures = 0
+                return out
+            except FatalTranslationError:
+                raise                       # 金鑰／網址錯誤：立刻停，別浪費時間
+            except RateLimitError:
+                if attempt == self.RATE_LIMIT_RETRIES - 1:
+                    raise
+                wait = 2 ** attempt * 3
+                log.warning("速率限制，%d 秒後重試（第 %d 次）", wait, attempt + 1)
+                _time.sleep(wait)
+            except Exception as e:          # noqa: BLE001
+                log.warning("批次翻譯失敗：%s", e)
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES:
+                    raise EpubError(
+                        f"連續 {self._consecutive_failures} 批翻譯失敗，已中止：{e}"
+                    ) from e
+                return [""] * len(chunk)
+        return [""] * len(chunk)
+
+    # ---------- 事前估算 ----------
+    def estimate(self, src: Path) -> EpubEstimate:
+        """不翻譯，只算出規模，讓使用者先知道要花多久／多少錢。"""
+        import tempfile
+        src = Path(src)
+        self._check_not_drm(src)
+        work = Path(tempfile.mkdtemp())
+        try:
+            with zipfile.ZipFile(src) as z:
+                z.extractall(work)
+            est = EpubEstimate()
+            for f in self._spine_files(work):
+                try:
+                    tree, _ = _parse_doc(f)
+                except (OSError, etree.XMLSyntaxError):
+                    continue
+                root = tree.getroot()
+                if root is None:
+                    continue
+                blocks = collect_blocks(root)
+                if blocks:
+                    est.files += 1
+                est.blocks += len(blocks)
+                est.chars += sum(len(_block_text(b)) for b in blocks)
+            return est
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     # ---------- 主流程 ----------
     def translate(self, src: Path, dst: Path) -> EpubStats:
@@ -129,6 +235,10 @@ class EpubTranslator:
                 self._translate_file(f)
                 self.progress(stage="file", current=i, total=len(targets),
                               name=f.name)
+            if self.stats.blocks == 0:
+                raise EpubError(
+                    "沒有任何段落翻譯成功。請到設定頁檢查翻譯服務與金鑰。"
+                )
             self._inject_css(work, targets)
             self._repack(work, dst)
             return self.stats
@@ -193,12 +303,13 @@ class EpubTranslator:
         return found[0] if found else None
 
     def _translate_file(self, path: Path):
-        parser = etree.HTMLParser(recover=True)
         try:
-            tree = etree.parse(str(path), parser)
-        except OSError as e:
+            tree, was_xml = _parse_doc(path)
+        except (OSError, etree.XMLSyntaxError) as e:
             log.warning("讀取失敗，略過 %s：%s", path.name, e)
             return
+        if not was_xml:
+            log.info("%s 不是合法 XML，改用容錯模式解析", path.name)
         root = tree.getroot()
         if root is None:
             return
@@ -212,27 +323,31 @@ class EpubTranslator:
             if self.should_stop():
                 raise EpubError("已取消")
             chunk = texts[i:i + self.batch_size]
-            try:
-                translated.extend(self.backend.translate_batch(chunk))
-            except Exception as e:
-                # 單一批次失敗不該讓整本書作廢：標記後繼續
-                log.warning("批次翻譯失敗（%s）：%s", path.name, e)
-                translated.extend([""] * len(chunk))
+            got = self._translate_chunk(chunk)
+            translated.extend(got)
             self.progress(stage="block",
                           current=min(i + self.batch_size, len(texts)),
                           total=len(texts), name=path.name)
 
         nsmap_xhtml = "{http://www.w3.org/1999/xhtml}"
         for el, orig, tr in zip(blocks, texts, translated):
-            if not tr or tr.strip() == orig.strip():
+            if not tr:
+                self.stats.failed_blocks += 1
+                continue
+            if tr.strip() == orig.strip():
                 continue
             tag = _localname(el.tag)
-            # 用與原元素相同的命名空間，否則 XHTML 嚴格剖析會掉元素
-            new_tag = (nsmap_xhtml + tag) if el.tag.startswith("{http") else tag
-            node = etree.Element(new_tag)
+            ns = nsmap_xhtml if el.tag.startswith("{http") else ""
+            if tag in INSIDE_TAGS:
+                # 插在元素內部：表格不會多一欄、清單不會多一項
+                node = etree.SubElement(el, ns + "div")
+            else:
+                # 標題用 p，避免多出一個目錄層級
+                out_tag = "p" if tag in HEADING_TAGS else tag
+                node = etree.Element(ns + out_tag)
+                el.addnext(node)
             node.set("class", "dt-translated")
             node.text = tr
-            el.addnext(node)
             self.stats.blocks += 1
             self.stats.chars += len(orig)
 
@@ -243,11 +358,10 @@ class EpubTranslator:
     def _inject_css(self, work: Path, targets: list[Path]):
         css_path = work / "dt-bilingual.css"
         css_path.write_text(BILINGUAL_CSS, encoding="utf-8")
-        parser = etree.HTMLParser(recover=True)
         for p in targets:
             try:
-                tree = etree.parse(str(p), parser)
-            except OSError:
+                tree, _ = _parse_doc(p)
+            except (OSError, etree.XMLSyntaxError):
                 continue
             root = tree.getroot()
             if root is None:

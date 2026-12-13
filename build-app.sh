@@ -9,6 +9,61 @@ ID="local.document.translator"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# ---- 應用程式圖示 ----
+# iconutil 要求 PNG 帶 alpha 通道；sips 由 JPEG 轉出的 PNG 不帶，
+# 所以用 Pillow 轉換。來源缺檔時只是沒有圖示，不該讓建置失敗。
+ICON_SRC="$SRC/APP_ICON.jpeg"
+if [ -f "$ICON_SRC" ] && [ -x "$SRC/.venv/bin/python" ]; then
+  ICONSET="$(mktemp -d)/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  if "$SRC/.venv/bin/python" - "$ICON_SRC" "$ICONSET" <<'PYICON'
+import sys, pathlib
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit(1)
+src, out = sys.argv[1], pathlib.Path(sys.argv[2])
+img = Image.open(src).convert("RGBA")
+
+# 裁掉外圈留白：macOS 自己會套圓角遮罩，留白會讓圖示在 Dock 裡
+# 比其他 app 小一圈，還會出現雙重圓角。
+# 用「飽和度」找出真正的彩色圖案範圍——不能用亮度，因為圖案外圍
+# 常有一圈很淡的灰藍陰影，用亮度門檻會把陰影也算進去而裁歪。
+def _trim_margin(im, sat_thresh=40):
+    w, h = im.size
+    mask = im.convert("RGB").convert("HSV").getchannel("S")
+    bbox = mask.point(lambda v: 255 if v > sat_thresh else 0).getbbox()
+    if not bbox:
+        return im
+    l, t, r, b = bbox
+    if (r - l) < w * 0.3 or (b - t) < h * 0.3:
+        return im                       # 偵測結果不合理就別亂裁
+    # 裁成正方形並以圖案中心對齊，避免變形或偏移
+    side = max(r - l, b - t)
+    cx, cy = (l + r) // 2, (t + b) // 2
+    x0 = max(0, min(w - side, cx - side // 2))
+    y0 = max(0, min(h - side, cy - side // 2))
+    return im.crop((x0, y0, x0 + side, y0 + side))
+
+img = _trim_margin(img)
+
+for sz in (16, 32, 128, 256, 512):
+    for scale, suffix in ((1, ""), (2, "@2x")):
+        px = sz * scale
+        img.resize((px, px), Image.LANCZOS).save(out / f"icon_{sz}x{sz}{suffix}.png", "PNG")
+PYICON
+  then
+    if iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
+      echo "==> 已套用圖示 APP_ICON.jpeg"
+    else
+      echo "==> 圖示轉換失敗，略過（app 仍可使用）"
+    fi
+  else
+    echo "==> 缺少 Pillow，略過圖示（pip install pillow 可啟用）"
+  fi
+  rm -rf "$(dirname "$ICONSET")"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -17,6 +72,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>

@@ -23,7 +23,15 @@ GOOGLE_MAX_CHARS = 4500
 
 
 class TranslationError(RuntimeError):
-    pass
+    """翻譯失敗。"""
+
+
+class FatalTranslationError(TranslationError):
+    """設定或認證問題：重試也沒用，應該立刻中止整個工作。"""
+
+
+class RateLimitError(TranslationError):
+    """暫時性的速率限制：可以退避後重試。"""
 
 
 @dataclass
@@ -81,7 +89,7 @@ class GoogleFreeBackend(BaseBackend):
             timeout=30,
         )
         if r.status_code == 429:
-            raise TranslationError(
+            raise RateLimitError(
                 "Google 免費端點暫時擋下請求（429）。請降低速率或改用 API。"
             )
         r.raise_for_status()
@@ -132,7 +140,7 @@ class OpenAICompatBackend(BaseBackend):
         self.base_url = (base_url or "").strip().rstrip("/")
         self.base_url = re.sub(r"/chat/completions$", "", self.base_url)
         if not self.base_url:
-            raise TranslationError("尚未設定 API Base URL")
+            raise FatalTranslationError("尚未設定 API Base URL（請到設定頁填寫）")
         self.model = model
         self.api_key = api_key
         self.lang_label = lang_label
@@ -170,10 +178,14 @@ class OpenAICompatBackend(BaseBackend):
                 f"{self.base_url}/chat/completions",
                 headers=self._headers(), json=body, timeout=180,
             )
-        if r.status_code == 401:
-            raise TranslationError("API 金鑰無效或未設定（401）")
+        if r.status_code in (401, 403):
+            raise FatalTranslationError(
+                f"API 金鑰無效或沒有權限（{r.status_code}）。請到設定頁檢查金鑰。")
+        if r.status_code == 404:
+            raise FatalTranslationError(
+                "找不到端點或模型（404）。請檢查 Base URL 與模型名稱。")
         if r.status_code == 429:
-            raise TranslationError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。")
+            raise RateLimitError("API 配額或速率上限（429）。請調低 RPM 或稍後再試。")
         r.raise_for_status()
         self.usage.requests += 1
         self.usage.chars += len(user)
@@ -244,4 +256,4 @@ def make_backend(cfg: dict) -> BaseBackend:
             lang_label=cfg.get("lang_label", "台灣繁體中文"),
             system_prompt=cfg.get("system_prompt", ""),
         )
-    raise TranslationError(f"未知的翻譯服務：{service}")
+    raise FatalTranslationError(f"未知的翻譯服務：{service}")
