@@ -55,9 +55,10 @@
 
     <label for="service">翻譯服務</label>
     <select id="service">
-      <option value="google-free">Google 翻譯（免費，不需金鑰）</option>
-      <option value="openai-compatible">自訂 API（OpenAI 相容）</option>
+      <option value="google-free">Google 翻譯 — 免費、快，適合先掌握內容</option>
+      <option value="openai-compatible">自訂 API — 品質較好，適合仔細閱讀</option>
     </select>
+    <p class="hint" id="serviceHint"></p>
 
     <div id="apiFields">
       <label for="baseUrlPreset">API Base URL</label>
@@ -74,9 +75,10 @@
       <label for="model">模型</label>
       <input id="model" type="text" placeholder="gemini-3.5-flash">
 
-      <label for="rpm">每分鐘請求上限（0＝不限制）</label>
-      <input id="rpm" type="number" min="0" step="1" value="0">
     </div>
+
+    <label for="rpm">每分鐘請求上限<span class="hint" id="rpmHint"></span></label>
+    <input id="rpm" type="number" min="0" step="1" value="0">
 
     <label for="targetLang">目標語言</label>
     <select id="targetLang">

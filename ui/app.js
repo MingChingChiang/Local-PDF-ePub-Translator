@@ -24,8 +24,44 @@ function syncBaseUrlPair() {
   if (!custom) inp.value = sel.value;
 }
 
+// 兩種服務各有適用情境，使用者自己決定；這裡只說明取捨與建議速率。
+const SERVICE_INFO = {
+  "google-free": {
+    hint: "免費、不需金鑰。適合快速掌握一份文件在講什麼。" +
+          "整本書等大量內容容易被暫時限流——被擋下時會自動等待並續跑，" +
+          "已翻好的段落不會重複計費或重譯。",
+    rpm: 20,
+    rpmHint: "（Google 免費端點建議 20 以下；0＝不限制，但整本書很可能被擋）",
+  },
+  "openai-compatible": {
+    hint: "需要金鑰，依用量計費。整段上下文一起翻，語氣與專有名詞較一致，" +
+          "適合要仔細讀完的內容。",
+    rpm: 0,
+    rpmHint: "（依你的方案而定；0＝不限制）",
+  },
+};
+
 function applyServiceVisibility() {
-  $("apiFields").hidden = $("service").value !== "openai-compatible";
+  const svc = $("service").value;
+  const info = SERVICE_INFO[svc] || SERVICE_INFO["google-free"];
+  $("apiFields").hidden = svc !== "openai-compatible";
+  const h = $("serviceHint");
+  if (h) h.textContent = info.hint;
+  const rh = $("rpmHint");
+  if (rh) rh.textContent = info.rpmHint;
+}
+
+// 切換服務時，若速率還是另一個服務的預設值就跟著換掉；
+// 使用者自己調過的數字不要覆蓋。
+function suggestRpmForService() {
+  const box = $("rpm");
+  if (!box) return;
+  const cur = String(box.value || "").trim();
+  const defaults = Object.values(SERVICE_INFO).map((i) => String(i.rpm));
+  if (cur === "" || defaults.includes(cur)) {
+    const info = SERVICE_INFO[$("service").value];
+    if (info) box.value = String(info.rpm);
+  }
 }
 
 async function loadConfig() {
@@ -186,7 +222,10 @@ $("settingsBtn").addEventListener("click", async () => {
 $("errSettings").addEventListener("click", async () => {
   await loadConfig(); $("settings").showModal();
 });
-$("service").addEventListener("change", applyServiceVisibility);
+$("service").addEventListener("change", () => {
+  applyServiceVisibility();
+  suggestRpmForService();
+});
 $("baseUrlPreset").addEventListener("change", () => { syncBaseUrlPair(); loadKeyHint(); });
 
 async function loadKeyHint() {

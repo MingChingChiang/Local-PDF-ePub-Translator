@@ -47,16 +47,18 @@ except EpubError as e:
     check("取消有效（不必等完）", "取消" in str(e))
 
 print("3. 限流會自動降速")
-class RPM:
-    rpm = 90
-    def __init__(self): self.n = 0
-    @property
-    def usage(self): return type("U",(),{"requests":self.n})()
+# 用真實的 GoogleFreeBackend 子類別，確保 rpm 真的存在於正式程式碼中
+from engine.translators import GoogleFreeBackend
+class RPM(GoogleFreeBackend):
+    def __init__(self):
+        super().__init__(target_lang="zh-TW", rpm=90)
+        self.n = 0
     def translate_batch(self, t):
         self.n += 1
         if self.n == 1: raise RateLimitError("429")
         return [f"【譯】{x}" for x in t]
 b = RPM()
+check("真實後端有 rpm 屬性", b.rpm, 90)
 EpubTranslator(b, sleep=lambda s: None).translate(src, TMP/"res3.epub")
 check("RPM 已調降", b.rpm < 90)
 print(f"      90 → {b.rpm} RPM")
@@ -86,6 +88,24 @@ try:
     check("應拋錯", False)
 except (FatalTranslationError, EpubError):
     check("只試一次，不浪費時間", len(calls) == 1)
+
+print("5b. 真實後端的速率控制路徑可用（不經 mock）")
+# 先前的 mock 蓋掉了 translate_batch，使 _pace() 從未被執行，
+# 結果 _next_slot 缺失的錯誤直到真的連線才爆出來。這裡直接走真實路徑。
+from engine.translators import GoogleFreeBackend as _G
+_b = _G(target_lang="zh-TW", rpm=600)
+try:
+    _b._pace(); _b._pace()
+    check("_pace() 可連續呼叫", True)
+except AttributeError as e:
+    check(f"_pace() 失敗：{e}", False)
+_b.rpm = 300
+try:
+    _b._pace()
+    check("降速後 _pace() 仍可用", True)
+except AttributeError as e:
+    check(f"降速後失敗：{e}", False)
+check("rpm 讀回正確", _b.rpm, 300)
 
 print("6. 快取：重跑不再送出請求")
 # 每次測試用獨立 scope，否則上一輪的快取會讓「第一次」沒有請求可送

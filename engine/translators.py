@@ -55,6 +55,16 @@ class BaseBackend:
         self._interval = 60.0 / rpm if rpm and rpm > 0 else 0.0
         self._next_slot = 0.0
 
+    @property
+    def rpm(self) -> int:
+        """目前速率（每分鐘請求數）；0 代表不限制。"""
+        return int(60.0 / self._interval) if self._interval else 0
+
+    @rpm.setter
+    def rpm(self, value: int) -> None:
+        self._interval = 60.0 / value if value and value > 0 else 0.0
+        self._next_slot = 0.0
+
     def _pace(self):
         if self._interval <= 0:
             return
