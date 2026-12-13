@@ -10,7 +10,8 @@ from engine.cache import TranslationCache, CachedBackend
 sys.path.insert(0, str(ROOT / "tests"))
 from fixtures import make_tricky
 
-TMP = pathlib.Path("/private/tmp/claude-501/s/983689170709/scratchpad")
+import tempfile
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="dt-test-"))
 src = make_tricky(TMP / "res.epub")
 fails = []
 def check(label, got, want=True):

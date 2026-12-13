@@ -1,103 +1,101 @@
 # 文件翻譯器（Document Translator）
 
-把排版好的文件翻譯成雙語對照版本。macOS app，雙擊啟動。
+把 ePub 電子書與 PDF 翻譯成雙語對照版本的 macOS app。
+翻譯服務由你自己選：免費的 Google 翻譯端點，或任何 OpenAI 相容 API（自備金鑰）。
+除了你選的翻譯服務，所有處理都在本機完成。
 
-| 格式 | 狀態 | 翻譯服務 |
-|---|---|---|
-| **ePub** | ✅ 可用 | Google 免費端點／任何 OpenAI 相容 API |
-| **PDF** | ✅ 可用 | 同上。保留原始排版，輸出左右對照與純譯文兩份 |
+> **English summary** — A macOS app that translates ePub books and PDFs into bilingual
+> editions (original + translation), defaulting to Traditional Chinese (Taiwan).
+> Choose the free Google Translate endpoint or any OpenAI-compatible API with your own key.
+> PDF layout is preserved via [BabelDOC](https://github.com/funstory-ai/BabelDOC).
+> Licensed under AGPL-3.0.
 
-## 安裝到「應用程式」資料夾
+| 格式 | 輸出 |
+|---|---|
+| **ePub** | `書名.bilingual.epub`：譯文插在每段原文下方 |
+| **PDF** | `書名.bilingual.pdf`（原文與譯文左右對照，保留原排版）與 `書名.translated.pdf`（純譯文） |
+
+## 功能
+
+- **兩種翻譯服務，手動切換**
+  - Google 翻譯免費端點：不需金鑰。這是非官方端點，可能隨時被擋或失效。
+  - OpenAI 相容 API：Gemini、Grok、OpenAI、DeepSeek 等，或自訂 Base URL。
+    可從端點抓模型清單（「重新整理模型清單」）；金鑰依 Base URL 分開儲存。
+- **耐限流**：被限流時依等待階梯（預設 1、2、5、10 分鐘，可調）自動重試；
+  服務回應帶 `Retry-After` 時以服務為準（最多 60 分鐘）。
+- **可中斷、可接續**：每本書一個翻譯快取。被限流、取消或有失敗段落時保留快取，
+  重新選同一個檔案只補翻缺的部分；整本完整翻完就刪除快取，30 天沒動的快取自動清掉。
+- **ePub**：`code`／`pre`／`script` 不翻譯；巢狀元素不重複翻譯；單一批次失敗不會毀掉整本書；
+  DRM 保護的 ePub 會明確拒絕並說明原因。
+- **PDF**：用 BabelDOC 分析版面並重新排版，保留圖片、公式與原始位置。
+  繁體中文譯文固定使用 [Iansui（芫荽）](https://github.com/ButTaiwan/iansui) 字型（見下方「PDF」）。
+- **原生 macOS 視窗**（AppKit + WKWebView），有 Dock 圖示與選單列，⌘Q 會一併結束背景工作。
+
+## 系統需求
+
+- macOS 12 以上。目前只在 Apple Silicon（arm64）上建置與測試過。
+- 從原始碼建置需要 [uv](https://github.com/astral-sh/uv)（`brew install uv`）。
+- 磁碟空間：app 本身約 800 MB（其中 PDF 引擎約 650 MB）；
+  第一次翻 PDF 會另外下載約 325 MB 的排版模型與字型。
+
+## 從原始碼建置與安裝
 
 ```bash
-./package-app.sh
+git clone <this repo>
+cd Document_Translator
+./setup.sh          # 建立 .venv 並安裝相依套件
+./package-app.sh    # 產生自給自足的 dist/release/Document Translator.app
 ditto "dist/release/Document Translator.app" "/Applications/Document Translator.app"
 ```
 
-`package-app.sh` 會把 Python、相依套件與程式碼全部複製進 .app（約 780 MB，其中 PDF 引擎約 650 MB），
-裝好之後不再依賴專案資料夾或 `.venv`。Finder 顯示名稱為「文件翻譯器」。
-
-- 裝進去的是**當下的快照**：程式碼更新後要重新執行 `package-app.sh` 並再拷貝一次。
-- 設定與 API 金鑰在 app 專屬資料夾 `~/Library/Application Support/Document Translator/config.toml`
-  （權限 0600，可直接編輯；設定頁有「在 Finder 中顯示」）。舊版的
-  `~/.config/document-translator/config.toml` 會在第一次開啟新版時自動搬過去。
-- 翻譯快取在 `~/Library/Caches/Document Translator/books/`，一本書一個檔：
-  整本完整翻完就刪掉；有失敗段落、被限流或取消則保留，重選同一本書會從中斷處繼續。
-  每 30 天清一次：刪掉 30 天沒動過的書（進行中的不刪）。清理由 app 自己在開啟時
-  與開著期間檢查，不另外安裝系統排程——快取只會在 app 執行時增加。
-- 被限流時的等待階梯（預設 1、2、5、10 分鐘）可在設定頁調整；服務若在回應中
-  附上 Retry-After，就照服務的（最多 60 分鐘）。
-- 輸出檔在 `~/Documents/Document Translator/`。重新安裝以上都不會遺失。
-- `build-app.sh` 是開發用：產生的 .app 只是外殼，執行的是專案資料夾裡的程式碼。
-
-## 介面
-
-這是一個真正的 macOS 視窗（AppKit + WKWebView），有自己的 Dock 圖示
-與選單列，⌘Q 會一併結束背景伺服器。介面內容由系統內建的 WebKit
-繪製——許多 Mac app 都是這樣做的——因此沿用 `ui/` 下的 HTML。
-
-WKWebView 不像瀏覽器那樣免費提供下列功能，`app/gui.py` 逐一補上：
-選單列（少了「編輯」選單就無法用 ⌘V 貼上 API 金鑰）、
-`<input type="file">` 的 NSOpenPanel、外部連結改用預設瀏覽器開啟。
-
-## 圖示
-
-`APP_ICON.jpeg`（2048×2048）會在 `./build-app.sh` 時自動轉成 `.icns`。
-轉換時會依「飽和度」裁掉外圈留白——macOS 自己會套圓角遮罩，
-留白會讓圖示在 Dock 裡小一圈並出現雙重圓角。
-換圖只要替換這個檔案再重新建置即可。
-
-## 安裝
-
-```bash
-./setup.sh      # 建立隔離的 Python 環境（需要 uv）
-./build-app.sh  # 產生 dist/Document Translator.app
-```
-
-要放進應用程式資料夾：
-
-```bash
-cp -R "dist/Document Translator.app" /Applications/
-```
+- `package-app.sh` 會把 Python 直譯器、相依套件與程式碼全部複製進 .app，
+  裝好之後不再依賴專案資料夾。程式碼更新後要重新打包、再拷貝一次。
+- app 以 ad hoc 方式簽署（沒有 Apple 開發者憑證），適合自己建置、自己使用。
+- `./build-app.sh` 是開發用：產生的 `dist/Document Translator.app` 只是外殼，
+  執行的是專案資料夾裡的程式碼與 `.venv`，改完程式碼不必重新打包。
 
 ## 使用
 
-雙擊 app → 瀏覽器開啟介面 → 把 ePub 拖進去。
-輸出在 `~/Documents/Document Translator/`，檔名加上 `.bilingual`。
+1. 開啟 app，在設定區選翻譯服務。用 API 的話填 Base URL 與 API Key，按「重新整理模型清單」選模型。
+2. 把 ePub 或 PDF 拖進視窗，或點選檔案。
+3. 完成後輸出在 `~/Documents/Document Translator/`。同名檔案不會被覆蓋（自動加上 `(1)`）。
 
-## 翻譯服務
+## 隱私與資料位置
 
-**Google 翻譯（預設）**：不需金鑰、不花錢。用的是
-`translate_a/single?client=gtx`，與 Local_Translator 擴充功能相同。
+| 內容 | 位置 |
+|---|---|
+| 設定與 API 金鑰 | `~/Library/Application Support/Document Translator/config.toml`（權限 0600） |
+| 各端點的模型清單（不含金鑰） | 同資料夾的 `model-lists.json` |
+| PDF 排版模型與字型 | 同資料夾的 `pdf-engine/` |
+| 翻譯快取 | `~/Library/Caches/Document Translator/books/`（一本書一個檔） |
+| 輸出 | `~/Documents/Document Translator/` |
 
-**自訂 API**：任何 OpenAI 相容端點（Gemini、Grok、OpenAI、DeepSeek…）。
-設定頁可挑預設或自行輸入 Base URL。
+- 金鑰只存在上述設定檔：不會出現在命令列參數（`ps` 看不到），也不會回傳給介面。
+- 介面由 app 內建的本機伺服器提供，只聽 `127.0.0.1`，每次啟動產生新的隨機存取權杖。
+- 文件內容只會送到你選的翻譯服務。
 
-API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金鑰。
+## PDF
 
-## 設定檔
+- 排版引擎是 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 0.7.1，直接呼叫，不經過 pdf2zh-next。
+  版本固定，因為它的 Python API 屬內部介面；升級前要重跑 `tests/test_pdf.py`。
+- 翻譯請求一律經過本 app 自己的後端，所以服務選擇、等待階梯、快取都和 ePub 相同。
+  一次只送一個請求，對免費端點最溫和。
+- 每個 PDF 工作在獨立行程執行；取消時會結束整個行程群組。
+- 掃描版 PDF（只有圖片、沒有文字層）無法翻譯，會直接說明。
+- **Iansui 字型**：BabelDOC 的排版核心（編譯好的 Rust 模組）只接受它內建的字型，
+  無法直接指定其他字型。因此先用內建的霞鶩文楷 TC 排版（script 模式，譯文全部同一套字型），
+  寫好 PDF 後再把內嵌字型的字形逐字換成 Iansui（`engine/pdf_font.py`）。
+  兩者都源自 Klee One，字寬相同，位置不會跑掉；Iansui 沒有的罕用字保留文楷字形。
+  Iansui 只有一種粗細，所以譯文的粗體標題會變成一般粗細。只用在台灣繁體中文。
 
-`~/.config/document-translator/config.toml`，權限 `0600`。
-金鑰只存在這裡，不會出現在命令列參數（不會被 `ps` 看到），
-也不會回傳給前端介面。
+## 開發
 
-## 設計重點
-
-- **譯文插在原文下方**，保留原始內容，不是取代
-- **`code`／`pre`／`script` 不翻譯**
-- **巢狀元素不重複翻譯**（`<p>` 裡的 `<em>` 只算一次）
-- **單一批次失敗不會毀掉整本書**，標記後繼續
-- **DRM 保護的 ePub** 會明確拒絕並說明原因
-- 重新打包時 `mimetype` 置首且不壓縮（ePub 規格要求）
-
-## 限制
-
-- 商店購買的 DRM ePub 無法處理
-- 純圖片書（無文字層）無法翻譯
-- Google 免費端點是非官方的，可能隨時失效或擋量；
-  長文件建議設定 RPM 或改用 API
-
-## 測試
+```
+app/        gui.py（AppKit 視窗）、server.py（本機 HTTP 伺服器與工作管理）
+engine/     translators.py（翻譯後端）、epub.py、pdf_worker.py、pdf_font.py、cache.py、config.py
+ui/         介面（HTML／CSS／JS，由 WKWebView 顯示）
+tests/      測試（全部使用本機假 API，不連真實翻譯服務）
+```
 
 ```bash
 .venv/bin/python tests/test_translators.py   # 翻譯後端
@@ -105,32 +103,27 @@ API key **依 Base URL 分開儲存**，切換端點會自動帶出對應的金�
 .venv/bin/python tests/test_epub_edge.py     # 行內 code、表格、錯誤處理
 .venv/bin/python tests/test_resilience.py    # 限流冷卻、取消、快取
 .venv/bin/python tests/test_server.py        # 本機伺服器
-.venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑頁面
+.venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑介面
 .venv/bin/python tests/test_storage.py       # 設定位置、快取刪除與月清理、等待階梯
-.venv/bin/python tests/test_pdf.py           # PDF（真的跑 BabelDOC，需約 325 MB 模型，存在 .pdf-engine-test/）
+.venv/bin/python tests/test_pdf.py           # PDF（真的跑 BabelDOC；模型約 325 MB，存在 .pdf-engine-test/）
 ```
 
-## PDF
+測試不會讀寫你真正的設定、快取或 PDF 引擎資料夾：它們用 `DT_CONFIG_DIR`、`DT_CACHE_DIR`、
+`DT_PDF_ENGINE_HOME` 改到暫存目錄。
 
-- 排版引擎是 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 0.7.1（版本固定：
-  官方說明它的 Python API 屬內部介面，升級前要重跑 `tests/test_pdf.py`）。
-  沒有用 pdf2zh-next，直接呼叫 BabelDOC，少了網頁介面等用不到的相依套件。
-- 翻譯請求一律經過本 app 自己的後端：手動選的服務、等待階梯、Retry-After、
-  一本書一個快取（翻完即刪、每月清理）都和 ePub 相同。BabelDOC 自己的快取不使用。
-- 每個 PDF 工作在獨立行程執行（BabelDOC 會再開子行程、載入 onnxruntime）。
-  取消＝結束整個行程群組；app 結束時工作行程也會跟著結束。
-- 一次只送一個請求，對免費 Google 端點最溫和。
-- 第一次翻 PDF 會下載排版模型與字型，約 325 MB，存在
-  `~/Library/Application Support/Document Translator/pdf-engine/`，之後不再下載。
-- 掃描版 PDF（沒有文字層）無法翻譯，會直接說明。
-- 輸出：`書名.bilingual.pdf`（左右對照）與 `書名.translated.pdf`（純譯文）。
-- 繁體中文譯文固定用 **Iansui（芫荽）** 字型，粗體標題、英數字也一樣（Iansui 只有一種粗細）。
-  BabelDOC 的排版核心只接受它內建的字型，所以做法是：先用它內建的 LXGW 文楷 TC 排版
-  （script 模式，譯文全部同一套字型），寫好 PDF 後再把內嵌字型的字形逐字換成 Iansui
-  （`engine/pdf_font.py`）。兩者都源自 Klee One，字寬相同，位置不會跑掉；
-  Iansui 沒有的罕用字保留文楷字形。字型檔隨 app 附在 `engine/fonts/`。
+圖示來源是 `APP_ICON.jpeg`，`build-app.sh` 會自動轉成 `.icns`，並裁掉外圈留白
+（macOS 會自己套圓角遮罩）。
 
-## 授權備註
+## 限制
 
-BabelDOC 為 **AGPL-3.0**。自用無妨；若要對外散布此 app，需遵守同樣的授權條款。
-Iansui 字型為 SIL Open Font License 1.1（`engine/fonts/OFL.txt`）。
+- 商店購買的 DRM ePub 無法處理。
+- 掃描版 PDF、純圖片書無法翻譯（沒有 OCR）。
+- Google 免費端點是非官方的，長文件建議改用 API。
+
+## 授權
+
+本專案以 **GNU Affero General Public License v3.0** 釋出，全文見 [LICENSE](LICENSE)。
+原因是 app 直接使用並隨附 BabelDOC 與 PyMuPDF，兩者都是 AGPL-3.0。
+
+隨附的第三方元件與各自的授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Iansui 字型為 SIL Open Font License 1.1（[engine/fonts/OFL.txt](engine/fonts/OFL.txt)）。

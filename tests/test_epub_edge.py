@@ -8,7 +8,8 @@ from engine.epub import EpubTranslator, EpubError, _block_text
 from engine.translators import FatalTranslationError, RateLimitError
 from fixtures import make_tricky
 
-TMP = pathlib.Path("/private/tmp/claude-501/s/983689170709/scratchpad")
+import tempfile
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="dt-test-"))
 fails = []
 def check(label, got, want):
     ok = got == want

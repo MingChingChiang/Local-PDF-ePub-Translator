@@ -8,3 +8,8 @@ config.toml
 cache/
 out/
 .pdf-engine-test/
+
+# 本機專用、不該公開
+.claude/
+.env
+*.tmp

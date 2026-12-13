@@ -2,7 +2,11 @@ import sys, pathlib, zipfile, re
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from engine.epub import EpubTranslator, EpubError
 
-TMP = pathlib.Path("/private/tmp/claude-501/s/983689170709/scratchpad")
+import tempfile
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="dt-epub-test-"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from make_epub import build
+build(TMP / "book.epub"); build(TMP / "drm.epub", drm=True)
 
 class FakeBackend:
     """可預測的假後端：譯文 = 【譯】原文"""

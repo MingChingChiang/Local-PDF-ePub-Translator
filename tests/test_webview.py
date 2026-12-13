@@ -79,8 +79,7 @@ r = run_js("const x = await api('/api/config'); return JSON.stringify({s: x.stat
 check("GET /api/config → 200", r.get("s") == 200, str(r))
 
 print("3. 頁面自己的 api() 上傳 ePub（和拖放／選檔走同一條路）")
-data = base64.b64encode(make_tricky(pathlib.Path(
-    "/private/tmp/claude-501/s/983689170709/scratchpad/wv.epub")).read_bytes()).decode()
+data = base64.b64encode(make_tricky(pathlib.Path(_tf.mkdtemp()) / "wv.epub").read_bytes()).decode()
 r = run_js("""
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const x = await api('/api/translate?name=' + encodeURIComponent('測試 書.epub'),

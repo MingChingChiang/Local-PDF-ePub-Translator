@@ -22,7 +22,8 @@ T.make_backend = lambda cfg: FakeBackend()
 import app.server as S
 S.make_backend = T.make_backend
 # 輸出改到暫存區，不污染 ~/Documents
-S.WORK_DIR = pathlib.Path("/private/tmp/claude-501/s/983689170709/scratchpad/outdir")
+S.WORK_DIR = pathlib.Path(_tf.mkdtemp(prefix="dt-out-test-"))
+_TMP = pathlib.Path(_tf.mkdtemp(prefix="dt-srv-test-"))
 
 httpd, port = S.serve(0)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -57,7 +58,7 @@ check("錯誤 token 被擋", req("/api/config", token="wrong")[0], 403)
 check("正確 token 可用", req("/api/config")[0], 200)
 
 print("3. 設定讀寫")
-S.cfgmod.CONFIG_PATH = pathlib.Path("/private/tmp/claude-501/s/983689170709/scratchpad/cfg.toml")
+S.cfgmod.CONFIG_PATH = _TMP / "cfg.toml"
 S.cfgmod.CONFIG_DIR = S.cfgmod.CONFIG_PATH.parent
 code, _ = req("/api/config", json.dumps({
     "service": "openai-compatible", "base_url": "https://api.x.ai/v1",
@@ -82,7 +83,7 @@ check("訊息說明支援 epub 與 pdf", all(k in json.loads(body)["error"].lowe
 print("6. 完整翻譯流程")
 sys.path.insert(0, str(ROOT / "tests"))
 from make_epub import build
-src = build("/private/tmp/claude-501/s/983689170709/scratchpad/srv.epub")
+src = build(_TMP / "srv.epub")
 code, body = req("/api/translate?name=srv.epub", src.read_bytes(),
                  ctype="application/octet-stream")
 check("接受 epub", code, 200)
