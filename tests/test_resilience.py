@@ -1,5 +1,7 @@
 """限流韌性：長冷卻、可取消、降速、快取。"""
-import sys, pathlib
+import sys, pathlib, os, tempfile
+# 必須在 import engine.cache 之前設定，否則會寫進使用者真正的快取
+os.environ["DT_CACHE_DIR"] = tempfile.mkdtemp(prefix="dt-cache-test-")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from engine.epub import EpubTranslator, EpubError
@@ -126,6 +128,30 @@ check("第一次有送出請求", first > 0)
 check("第二次完全命中快取", c2.n == 0)
 check("命中數相符", cb2.hits == first)
 print(f"      第一次 {first} 次請求 → 第二次 {c2.n} 次")
+
+print("7. Google 批次中途被限流：已翻好的段落不會重送")
+# 用真正的 GoogleFreeBackend 子類別，確保 one_request_per_segment 來自正式程式碼
+from collections import Counter
+class FlakyGoogle(GoogleFreeBackend):
+    def __init__(self):
+        super().__init__(target_lang="zh-TW", rpm=0)
+        self.sent = Counter(); self.calls = 0
+    def translate_batch(self, texts):
+        out = []
+        for t in texts:
+            self.calls += 1
+            if self.calls == 4:                 # 第 4 個請求被限流一次
+                raise RateLimitError("429")
+            self.sent[t] += 1
+            out.append(f"【譯】{t}")
+        return out
+fg = FlakyGoogle()
+cb = CachedBackend(fg, TranslationCache(f"g-{uuid.uuid4()}", "zh-TW"))
+st = EpubTranslator(cb, batch_size=20, sleep=lambda s: None).translate(src, TMP / "res7.epub")
+dup = {t: n for t, n in fg.sent.items() if n > 1}
+check("全部段落都翻完", st.blocks > 0 and st.failed_blocks == 0)
+check("沒有任何段落被送兩次", len(dup), 0)
+print(f"      成功請求 {sum(fg.sent.values())} 次，段落 {len(fg.sent)} 個")
 
 print()
 print("全部通過 ✅" if not fails else f"{len(fails)} 項失敗 ❌")

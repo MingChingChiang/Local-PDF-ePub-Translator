@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine import config as cfgmod
 from engine.epub import EpubError, EpubTranslator
 from engine.cache import CachedBackend, TranslationCache
-from engine.translators import TranslationError, make_backend
+from engine.translators import (RateLimitError, TransientError,
+                                TranslationError, make_backend)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 WORK_DIR = Path.home() / "Documents" / "Document Translator"
@@ -105,7 +106,11 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
                 cached=backend.hits,
                 requests=backend.usage.requests, message=msg)
     except (EpubError, TranslationError) as e:
-        _update(jid, state="error", error=str(e), stage="失敗")
+        msg = str(e)
+        # 限流／伺服器暫時性錯誤：已翻好的段落都在快取裡，告訴使用者重跑就會接續
+        if isinstance(e, (RateLimitError, TransientError)):
+            msg += "（已翻好的段落都已保存。稍後再選同一本書，會從中斷處繼續，不會重翻也不會重複計費。）"
+        _update(jid, state="error", error=msg, stage="失敗")
     except Exception as e:                      # noqa: BLE001
         traceback.print_exc()
         _update(jid, state="error", error=f"未預期的錯誤：{e}", stage="失敗")

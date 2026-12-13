@@ -38,7 +38,10 @@ section { margin-bottom: 18px; }
   background: var(--card); border: 1px solid var(--line);
   border-radius: 12px; padding: 18px;
 }
-.job-head { display: flex; justify-content: space-between; align-items: center; }
+.job-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+/* 長檔名會把按鈕擠成直排（「取／消」），所以檔名可以縮、可以換行，按鈕不行 */
+.job-head > strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.job-head > button { flex: 0 0 auto; white-space: nowrap; }
 .bar { height: 8px; background: var(--line); border-radius: 99px;
        overflow: hidden; margin: 14px 0 8px; }
 #barFill { height: 100%; width: 0; background: var(--accent);

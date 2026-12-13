@@ -84,6 +84,8 @@ class GoogleFreeBackend(BaseBackend):
 
     沒有批次 API，因此逐段送出；用 rpm 控制速率避免被擋。
     """
+    # 每段各送一次請求：快取要逐段存，否則批次中途被限流會丟掉已翻好的段落
+    one_request_per_segment = True
 
     name = "google-free"
 

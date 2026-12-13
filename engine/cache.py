@@ -6,11 +6,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import threading
 from pathlib import Path
 
-CACHE_DIR = Path.home() / ".cache" / "document-translator"
+# 測試用 DT_CACHE_DIR 指到暫存目錄，避免把測試資料寫進使用者的快取
+CACHE_DIR = Path(os.environ.get("DT_CACHE_DIR")
+                 or Path.home() / ".cache" / "document-translator")
 
 
 class TranslationCache:
@@ -75,7 +78,16 @@ class CachedBackend:
             else:
                 todo_idx.append(i)
                 todo_txt.append(t)
-        if todo_txt:
+        if todo_txt and getattr(self.backend, "one_request_per_segment", False):
+            # 逐段送、逐段存：第 15 段被限流時，前 14 段已經在快取裡，
+            # 重試不會再送一次（重送會加重負載，讓限流更嚴重）。
+            for i, src in zip(todo_idx, todo_txt):
+                tr = self.backend.translate_batch([src])[0]
+                self.misses += 1
+                out[i] = tr
+                if tr:
+                    self.cache.set(src, tr)
+        elif todo_txt:
             got = self.backend.translate_batch(todo_txt)
             self.misses += len(todo_txt)
             for i, src, tr in zip(todo_idx, todo_txt, got):
