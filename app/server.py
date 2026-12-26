@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine import config as cfgmod
 from engine.epub import EpubError, EpubTranslator
+from engine.html import HtmlError, HtmlTranslator
 from engine import cache as cachemod
 from engine.cache import CachedBackend, TranslationCache, book_id_for
 from engine.translators import (RateLimitError, TransientError,
@@ -34,7 +35,7 @@ from engine.translators import (RateLimitError, TransientError,
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 WORK_DIR = Path.home() / "Documents" / "Document Translator"
 # 可翻譯的副檔名（原生檔案選擇視窗也用這一份，兩邊不會不一致）
-SUPPORTED_EXTS = ("epub", "pdf")
+SUPPORTED_EXTS = ("epub", "pdf", "html", "htm")
 TOKEN = secrets.token_urlsafe(24)
 
 JOBS: dict[str, dict] = {}
@@ -127,16 +128,15 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
             return bool(j and j["cancel"])
 
         WORK_DIR.mkdir(parents=True, exist_ok=True)
-        out = WORK_DIR / f"{src.stem}.bilingual.epub"
-        n = 1
-        while out.exists():
-            out = WORK_DIR / f"{src.stem}.bilingual({n}).epub"
-            n += 1
+        mode = cfgmod.normalize_output_mode(cfg.get("output_mode"))
+        label = "translated" if mode == "translated" else "bilingual"
+        out = _unique(src.stem, label, "epub")
 
         tr = EpubTranslator(backend, batch_size=int(cfg.get("batch_size") or 20),
                             progress=progress, should_stop=should_stop,
                             sleep=_SLEEP,
-                            rate_limit_waits=cfgmod.waits_seconds(cfg))
+                            rate_limit_waits=cfgmod.waits_seconds(cfg),
+                            output_mode=mode)
         stats = tr.translate(src, out)
         msg = f"{stats.files} 個檔案、{stats.blocks} 個段落"
         if stats.failed_blocks:
@@ -159,6 +159,79 @@ def run_epub_job(jid: str, src: Path, cfg: dict):
         # 限流／伺服器暫時性錯誤：已翻好的段落都在快取裡，告訴使用者重跑就會接續
         if isinstance(e, (RateLimitError, TransientError)):
             msg += "（已翻好的段落都已保存。稍後再選同一本書，會從中斷處繼續，不會重翻也不會重複計費。）"
+        _update(jid, state="error", error=msg, stage="失敗")
+    except Exception as e:                      # noqa: BLE001
+        traceback.print_exc()
+        _update(jid, state="error", error=f"未預期的錯誤：{e}", stage="失敗")
+    finally:
+        if book_id:
+            with _ACTIVE_LOCK:
+                ACTIVE_BOOKS.discard(book_id)
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+# ---------------- HTML ----------------
+def run_html_job(jid: str, src: Path, cfg: dict):
+    book_id = None
+    try:
+        _update(jid, state="running", stage="準備中", percent=1.0)
+        raw = make_backend(cfgmod.backend_config(cfg))
+        book_id = book_id_for(src)
+        with _ACTIVE_LOCK:
+            ACTIVE_BOOKS.add(book_id)
+        cache = TranslationCache(
+            service=str(cfg.get("service") or ""),
+            target_lang=str(cfg.get("target_lang") or ""),
+            model=str(cfg.get("model") or ""),
+            book_id=book_id)
+        backend = CachedBackend(raw, cache)
+
+        def progress(**kw):
+            stage = kw.get("stage")
+            cur, tot = kw.get("current", 0), kw.get("total", 1) or 1
+            if stage == "block":
+                _update(jid, stage=f"翻譯段落 {cur}/{tot}",
+                        percent=min(99.0, cur / tot * 100),
+                        message=kw.get("name", ""))
+            elif stage == "waiting":
+                mins = max(1, round(kw.get("seconds", 0) / 60))
+                _update(jid, stage=f"等待中（約 {mins} 分鐘）",
+                        message=f"{kw.get('reason', '')}，稍後自動繼續")
+
+        def should_stop():
+            j = _job(jid)
+            return bool(j and j["cancel"])
+
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        mode = cfgmod.normalize_output_mode(cfg.get("output_mode"))
+        label = "translated" if mode == "translated" else "bilingual"
+        out = _unique(src.stem, label, "html")
+
+        tr = HtmlTranslator(backend, batch_size=int(cfg.get("batch_size") or 20),
+                            progress=progress, should_stop=should_stop,
+                            sleep=_SLEEP,
+                            rate_limit_waits=cfgmod.waits_seconds(cfg),
+                            output_mode=mode)
+        stats = tr.translate(src, out)
+        msg = f"{stats.blocks} 個段落"
+        if stats.failed_blocks:
+            msg += f"（{stats.failed_blocks} 段未翻譯，維持原文）"
+        if backend.hits:
+            msg += f"，{backend.hits} 段取自快取"
+        if stats.failed_blocks == 0:
+            cache.delete()
+            msg += "。已清除這份檔案的翻譯快取"
+        else:
+            msg += "。保留快取：重新選這份檔案只會補翻失敗的段落"
+        _update(jid, state="done", percent=100.0, stage="完成",
+                output=str(out), blocks=stats.blocks,
+                failed_blocks=stats.failed_blocks,
+                cached=backend.hits,
+                requests=backend.usage.requests, message=msg)
+    except (HtmlError, TranslationError) as e:
+        msg = str(e)
+        if isinstance(e, (RateLimitError, TransientError)):
+            msg += "（已翻好的段落都已保存。稍後再選同一份檔案，會從中斷處繼續，不會重翻也不會重複計費。）"
         _update(jid, state="error", error=msg, stage="失敗")
     except Exception as e:                      # noqa: BLE001
         traceback.print_exc()
@@ -297,12 +370,24 @@ def run_pdf_job(jid: str, src: Path, cfg: dict):
             return
 
         WORK_DIR.mkdir(parents=True, exist_ok=True)
-        dual = _unique(src.stem, "bilingual", "pdf")
-        shutil.move(result["dual"], dual)
-        mono = None
-        if result.get("mono") and Path(result["mono"]).exists():
+        mode = cfgmod.normalize_output_mode(cfg.get("output_mode"))
+        has_mono = bool(result.get("mono") and Path(result["mono"]).exists())
+        if mode == "translated" and has_mono:
             mono = _unique(src.stem, "translated", "pdf")
             shutil.move(result["mono"], mono)
+            primary_out = mono
+            extra_mono = None
+            out_desc = "。輸出純譯文（.translated.pdf）"
+        else:
+            dual = _unique(src.stem, "bilingual", "pdf")
+            shutil.move(result["dual"], dual)
+            mono = None
+            if has_mono:
+                mono = _unique(src.stem, "translated", "pdf")
+                shutil.move(result["mono"], mono)
+            primary_out = dual
+            extra_mono = mono
+            out_desc = "。輸出兩份：左右對照（.bilingual.pdf）與純譯文（.translated.pdf）"
 
         failed = int(result.get("failed", 0))
         msg = f"{result.get('paragraphs', 0)} 個段落"
@@ -310,7 +395,7 @@ def run_pdf_job(jid: str, src: Path, cfg: dict):
             msg += f"（{failed} 段未翻譯，維持原文）"
         if result.get("hits"):
             msg += f"，{result['hits']} 段取自快取"
-        msg += "。輸出兩份：左右對照（.bilingual.pdf）與純譯文（.translated.pdf）"
+        msg += out_desc
         font = result.get("font") or {}
         if font.get("status") == "ok":
             msg += "。譯文字型：Iansui"
@@ -323,9 +408,9 @@ def run_pdf_job(jid: str, src: Path, cfg: dict):
             msg += "。已清除這份檔案的翻譯快取"
         else:
             msg += "。保留快取：重新選這份檔案只會補翻失敗的段落"
-        _update(jid, state="done", percent=100.0, stage="完成", output=str(dual),
+        _update(jid, state="done", percent=100.0, stage="完成", output=str(primary_out),
                 font=font.get("status"),
-                output_mono=str(mono) if mono else None,
+                output_mono=str(extra_mono) if extra_mono else None,
                 blocks=int(result.get("paragraphs", 0)), failed_blocks=failed,
                 cached=int(result.get("hits", 0)), requests=int(result.get("requests", 0)),
                 message=msg)
@@ -429,8 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             base = cfgmod.normalize_base_url(c.get("base_url", ""))
             return self._json(200, {
                 **{k: c[k] for k in ("service", "base_url", "model",
-                                     "target_lang", "rpm", "batch_size",
-                                     "system_prompt")},
+                                     "target_lang", "output_mode", "rpm",
+                                     "batch_size", "system_prompt")},
                 "rate_limit_waits": [s // 60 for s in cfgmod.waits_seconds(c)],
                 "config_path": str(cfgmod.CONFIG_PATH).replace(str(Path.home()), "~", 1),
                 "model_lists": cfgmod.load_model_lists(),
@@ -471,10 +556,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "bad json"})
             c = cfgmod.load()
             for k in ("service", "base_url", "model", "target_lang",
-                      "system_prompt"):
+                      "output_mode", "system_prompt"):
                 if k in incoming:
                     c[k] = str(incoming[k])
             c["target_lang"] = cfgmod.normalize_lang(c.get("target_lang"))
+            c["output_mode"] = cfgmod.normalize_output_mode(c.get("output_mode"))
             for k in ("rpm", "batch_size"):
                 if k in incoming:
                     try:
@@ -542,7 +628,7 @@ class Handler(BaseHTTPRequestHandler):
             safe = Path(name).name or "book.epub"
             kind = safe.lower().rsplit(".", 1)[-1] if "." in safe else ""
             if kind not in SUPPORTED_EXTS:
-                return self._json(400, {"error": "只支援 .epub 與 .pdf 檔案"})
+                return self._json(400, {"error": "只支援 .epub、.pdf 與 .html 檔案"})
             if not raw:
                 return self._json(400, {"error": "沒有收到檔案內容"})
 
@@ -553,9 +639,18 @@ class Handler(BaseHTTPRequestHandler):
 
             jid = _new_job()
             _update(jid, name=safe)
-            runner = run_pdf_job if kind == "pdf" else run_epub_job
+            job_cfg = cfgmod.load()
+            req_mode = q.get("mode", [""])[0]
+            if req_mode in ("bilingual", "translated"):
+                job_cfg["output_mode"] = req_mode
+            if kind == "pdf":
+                runner = run_pdf_job
+            elif kind in ("html", "htm"):
+                runner = run_html_job
+            else:
+                runner = run_epub_job
             threading.Thread(target=runner,
-                             args=(jid, src, cfgmod.load()),
+                             args=(jid, src, job_cfg),
                              daemon=True).start()
             return self._json(200, {"id": jid})
 

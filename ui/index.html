@@ -22,12 +22,12 @@
   </div>
 
   <section id="dropzone" tabindex="0" role="button"
-           aria-label="選擇或拖放 ePub 或 PDF 檔案">
+           aria-label="選擇或拖放 ePub、PDF 或 HTML 檔案">
     <div class="dz-icon" aria-hidden="true">📖</div>
-    <p class="dz-main">把 ePub 或 PDF 拖到這裡，或點一下選擇檔案</p>
-    <p class="dz-sub">ePub：譯文插在原文下方。PDF：保留原始排版，輸出左右對照與純譯文兩份</p>
+    <p class="dz-main">把 ePub、PDF 或 HTML 拖到這裡，或點一下選擇檔案</p>
+    <p class="dz-sub">ePub／HTML：保留原排版，可選雙語對照或僅譯文。PDF：保留原始排版，可選左右對照或純譯文</p>
     <p class="dz-note">掃描版 PDF（沒有文字層）無法翻譯。第一次翻 PDF 會先下載約 325 MB 的排版模型與字型</p>
-    <input type="file" id="fileInput" accept=".epub,.pdf" hidden>
+    <input type="file" id="fileInput" accept=".epub,.pdf,.html,.htm" hidden>
   </section>
 
   <!-- 選好檔案先停在這裡：確認翻譯服務後，按「開始翻譯」才會送出 -->
@@ -40,6 +40,13 @@
       <div>將使用：<strong id="confirmSvc"></strong> <span id="confirmTag" class="svc-tag"></span></div>
       <p id="confirmDetail" class="muted small"></p>
       <p id="confirmWarn" class="err small" hidden></p>
+    </div>
+    <div class="mode-row">
+      <span class="mode-label">輸出格式</span>
+      <div class="seg" role="radiogroup" aria-label="輸出格式">
+        <button type="button" class="seg-btn active" data-mode="bilingual" aria-pressed="true">雙語對照</button>
+        <button type="button" class="seg-btn" data-mode="translated" aria-pressed="false">僅譯文</button>
+      </div>
     </div>
     <div class="row">
       <button id="startBtn" type="button">開始翻譯</button>
@@ -117,6 +124,12 @@
       <option value="en">English</option>
       <option value="ja">日本語</option>
       <option value="ko">한국어</option>
+    </select>
+
+    <label for="outputMode">預設輸出格式</label>
+    <select id="outputMode">
+      <option value="bilingual">雙語對照（原文＋譯文）</option>
+      <option value="translated">僅譯文</option>
     </select>
 
     <label for="waits">被限流時依序等待（分鐘）<span class="hint">　服務有回報等待時間時以服務為準</span></label>

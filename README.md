@@ -2,11 +2,11 @@
 
 # 文件翻譯器（Document Translator）
 
-把 ePub 電子書與 PDF 翻譯成雙語對照版本的 macOS app。
+把 ePub 電子書、PDF 與 HTML 翻譯成雙語對照或僅譯文版本的 macOS app。
 翻譯服務由你自己選：免費的 Google 翻譯端點，或任何 OpenAI 相容 API（自備金鑰）。
 除了你選的翻譯服務，所有處理都在本機完成。
 
-> **English summary** — A macOS app that translates ePub books and PDFs into bilingual
+> **English summary** — A macOS app that translates ePub books, PDFs, and HTML files into bilingual or translated-only
 > editions (original + translation), defaulting to Traditional Chinese (Taiwan).
 > Choose the free Google Translate endpoint or any OpenAI-compatible API with your own key.
 > PDF layout is preserved via [BabelDOC](https://github.com/funstory-ai/BabelDOC).
@@ -19,7 +19,8 @@
 
 | 格式 | 輸出 |
 |---|---|
-| **ePub** | `書名.bilingual.epub`：譯文插在每段原文下方 |
+| **ePub** | `書名.bilingual.epub`（譯文插在每段原文下方）或 `書名.translated.epub`（僅譯文） |
+| **HTML** | `檔名.bilingual.html`（內嵌雙語樣式，單檔可直接預覽）或 `檔名.translated.html`（僅譯文） |
 | **PDF** | `書名.bilingual.pdf`（原文與譯文左右對照，保留原排版）與 `書名.translated.pdf`（純譯文） |
 
 ## 功能
@@ -34,6 +35,8 @@
   重新選同一個檔案只補翻缺的部分；整本完整翻完就刪除快取，30 天沒動的快取自動清掉。
 - **ePub**：`code`／`pre`／`script` 不翻譯；巢狀元素不重複翻譯；單一批次失敗不會毀掉整本書；
   DRM 保護的 ePub 會明確拒絕並說明原因。
+- **HTML**：支援 `.html` 與 `.htm`；保留原始排版、樣式與腳本，`code`／`pre`／`script`／`style`／`svg` 不翻譯；
+  雙語模式自動內嵌 `<style>`，單檔即可直接用瀏覽器或 Finder 預覽。
 - **PDF**：用 BabelDOC 分析版面並重新排版，保留圖片、公式與原始位置。
   繁體中文譯文固定使用 [Iansui（芫荽）](https://github.com/ButTaiwan/iansui) 字型（見下方「PDF」）。
 - **原生 macOS 視窗**（AppKit + WKWebView），有 Dock 圖示與選單列，⌘Q 會一併結束背景工作。
@@ -64,7 +67,7 @@ ditto "dist/release/Document Translator.app" "/Applications/Document Translator.
 ## 使用
 
 1. 開啟 app，在設定區選翻譯服務。用 API 的話填 Base URL 與 API Key，按「重新整理模型清單」選模型。
-2. 把 ePub 或 PDF 拖進視窗，或點選檔案。
+2. 把 ePub、PDF 或 HTML 拖進視窗，或點選檔案。
 3. 完成後輸出在 `~/Documents/Document Translator/`。同名檔案不會被覆蓋（自動加上 `(1)`）。
 
 ## 隱私與資料位置
@@ -99,7 +102,7 @@ ditto "dist/release/Document Translator.app" "/Applications/Document Translator.
 
 ```
 app/        gui.py（AppKit 視窗）、server.py（本機 HTTP 伺服器與工作管理）
-engine/     translators.py（翻譯後端）、epub.py、pdf_worker.py、pdf_font.py、cache.py、config.py
+engine/     translators.py（翻譯後端）、epub.py、html.py、pdf_worker.py、pdf_font.py、cache.py、config.py
 ui/         介面（HTML／CSS／JS，由 WKWebView 顯示）
 tests/      測試（全部使用本機假 API，不連真實翻譯服務）
 ```
@@ -108,6 +111,7 @@ tests/      測試（全部使用本機假 API，不連真實翻譯服務）
 .venv/bin/python tests/test_translators.py   # 翻譯後端
 .venv/bin/python tests/test_epub.py          # ePub 引擎
 .venv/bin/python tests/test_epub_edge.py     # 行內 code、表格、錯誤處理
+.venv/bin/python tests/test_html.py          # HTML 引擎（雙語／僅譯文、樣式保留、快取與重試）
 .venv/bin/python tests/test_resilience.py    # 限流冷卻、取消、快取
 .venv/bin/python tests/test_server.py        # 本機伺服器
 .venv/bin/python tests/test_webview.py       # 用真正的 WKWebView 跑介面

@@ -105,6 +105,43 @@ with zipfile.ZipFile(st["output"]) as z:
           z.namelist()[0] == "mimetype" and
           z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED, True)
 
+print("7b. HTML 完整翻譯流程")
+html_bytes = b"<!DOCTYPE html><html><body><h1>Guide</h1><p>Hello <code>world</code>.</p></body></html>"
+code, body = req("/api/translate?name=notes.html", html_bytes,
+                 ctype="application/octet-stream")
+check("接受 .html", code, 200)
+jid_ht = json.loads(body)["id"]
+state_ht = None
+for _ in range(100):
+    time.sleep(0.1)
+    st_ht = json.loads(req(f"/api/job?id={jid_ht}")[1])
+    state_ht = st_ht["state"]
+    if state_ht in ("done", "error"): break
+check("HTML 工作完成", state_ht, "done")
+ht_out = pathlib.Path(st_ht["output"]) if st_ht.get("output") else None
+check("輸出 .bilingual.html", bool(ht_out and ht_out.exists() and ht_out.name.endswith(".bilingual.html")), True)
+ht_text = ht_out.read_text(encoding="utf-8") if ht_out and ht_out.exists() else ""
+check("HTML 雙語內容正確且含內嵌樣式",
+      "【譯】Guide" in ht_text and "dt-translated" in ht_text and "<code>world</code>" in ht_text, True)
+
+print("7c. 僅譯文模式（mode=translated）")
+code, body = req("/api/translate?name=notes.html&mode=translated", html_bytes,
+                 ctype="application/octet-stream")
+check("接受 mode=translated", code, 200)
+jid_tr = json.loads(body)["id"]
+state_tr = None
+for _ in range(100):
+    time.sleep(0.1)
+    st_tr = json.loads(req(f"/api/job?id={jid_tr}")[1])
+    state_tr = st_tr["state"]
+    if state_tr in ("done", "error"): break
+check("僅譯文工作完成", state_tr, "done")
+tr_out = pathlib.Path(st_tr["output"]) if st_tr.get("output") else None
+check("輸出 .translated.html", bool(tr_out and tr_out.exists() and tr_out.name.endswith(".translated.html")), True)
+tr_text = tr_out.read_text(encoding="utf-8") if tr_out and tr_out.exists() else ""
+check("僅譯文內容不含原文標題",
+      "<h1>【譯】Guide</h1>" in tr_text and "<h1>Guide</h1>" not in tr_text, True)
+
 print("8. 未知路徑 404")
 check("404", req("/api/nope")[0], 404)
 

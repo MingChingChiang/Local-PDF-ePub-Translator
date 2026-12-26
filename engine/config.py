@@ -24,6 +24,7 @@ DEFAULTS = {
     "model": "",
     "target_lang": "zh-TW",
     "lang_label": "台灣繁體中文",
+    "output_mode": "bilingual",    # bilingual | translated
     "rpm": 0,                      # 0 = 不限制（Google 後端自己有保守預設）
     "batch_size": 20,
     "system_prompt": "",
@@ -142,6 +143,7 @@ def load() -> dict:
             # 設定壞掉不該讓 app 開不起來
             print(f"[設定] 讀取失敗，改用預設值：{e}")
     cfg["target_lang"] = normalize_lang(cfg.get("target_lang"))
+    cfg["output_mode"] = normalize_output_mode(cfg.get("output_mode"))
     return cfg
 
 
@@ -150,12 +152,17 @@ def normalize_lang(lang) -> str:
     return lang if lang in LANG_LABELS else "zh-TW"
 
 
+def normalize_output_mode(mode) -> str:
+    """輸出模式：bilingual（雙語對照）或 translated（僅譯文）。"""
+    return "translated" if mode == "translated" else "bilingual"
+
+
 def save(cfg: dict) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(CONFIG_DIR, 0o700)
     lines = ["# 文件翻譯器設定（含 API key，請勿分享）。可直接編輯，存檔後重新開啟設定頁即生效。", ""]
     for k in ("service", "base_url", "model", "target_lang",
-              "lang_label", "system_prompt"):
+              "lang_label", "output_mode", "system_prompt"):
         lines.append(f'{k} = "{_escape(cfg.get(k, ""))}"')
     for k in ("rpm", "batch_size"):
         lines.append(f"{k} = {int(cfg.get(k) or 0)}")

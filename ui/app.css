@@ -108,3 +108,27 @@ button:disabled { opacity: .45; cursor: default; filter: none; }
 .pick-row { display: flex; gap: 8px; align-items: stretch; }
 .pick-row > select { flex: 1 1 auto; min-width: 0; }
 .pick-row > button { flex: 0 0 auto; white-space: nowrap; }
+
+/* 輸出格式切換（雙語對照 / 僅譯文） */
+.mode-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 12px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+.mode-label { font-size: 13px; font-weight: 500; }
+.seg {
+  display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.seg-btn {
+  padding: 4px 12px; border-radius: 6px; font-size: 13px;
+  background: transparent; color: var(--muted); border: 1px solid transparent;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.seg-btn:hover { filter: none; color: var(--fg); background: color-mix(in srgb, var(--card) 55%, transparent); }
+.seg-btn.active {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, var(--card));
+  color: var(--warn);
+  font-weight: 600;
+}

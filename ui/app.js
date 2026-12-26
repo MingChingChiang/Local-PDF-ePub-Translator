@@ -9,6 +9,15 @@ let currentJob = null;
 let lastJobId = null;
 let pendingFile = null;     // 選好、還沒按「開始翻譯」的檔案
 let svcInfo = null;         // 目前設定的翻譯服務（給提醒與確認畫面用）
+let outputMode = "bilingual"; // bilingual | translated
+
+function renderOutputMode() {
+  for (const btn of document.querySelectorAll(".seg-btn[data-mode]")) {
+    const active = btn.dataset.mode === outputMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
 
 const api = (path, opts = {}) =>
   fetch(path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN),
@@ -62,11 +71,14 @@ async function refreshServiceInfo() {
   try {
     const r = await api("/api/config");
     if (!r.ok) throw new Error("HTTP " + r.status);
-    svcInfo = describeService(await r.json());
+    const c = await r.json();
+    svcInfo = describeService(c);
+    outputMode = c.output_mode === "translated" ? "translated" : "bilingual";
   } catch (e) {
     svcInfo = null;
   }
   renderServiceInfo();
+  renderOutputMode();
 }
 
 function renderServiceInfo() {
@@ -192,6 +204,7 @@ async function loadConfig() {
   modelLists = c.model_lists || {};
   $("rpm").value = c.rpm ?? 0;
   $("targetLang").value = c.target_lang || "zh-TW";
+  $("outputMode").value = c.output_mode === "translated" ? "translated" : "bilingual";
   $("outDir").textContent = "輸出位置：" + (c.output_dir || "");
   $("waits").value = (c.rate_limit_waits || [1, 2, 5, 10]).join(", ");
   $("cfgPath").textContent = c.config_path || "";
@@ -220,6 +233,7 @@ async function saveConfig() {
     model: $("model").value.trim(),
     rpm: Number($("rpm").value) || 0,
     target_lang: $("targetLang").value,
+    output_mode: $("outputMode").value,
     rate_limit_waits: $("waits").value,
   };
   // 空白代表「不變更既有金鑰」，不是「清空」
@@ -250,8 +264,8 @@ function fmtSize(n) {
 
 // 選好檔案不立刻翻：先停在確認畫面，看清楚翻譯服務再按「開始翻譯」
 async function selectFile(file) {
-  if (!/\.(epub|pdf)$/i.test(file.name)) {
-    showError("只支援 .epub 與 .pdf 檔案");
+  if (!/\.(epub|pdf|html?)$/i.test(file.name)) {
+    showError("只支援 .epub、.pdf 與 .html 檔案");
     return;
   }
   pendingFile = file;
@@ -274,7 +288,8 @@ async function startTranslate(file) {
 
   let r;
   try {
-    r = await api("/api/translate?name=" + encodeURIComponent(file.name), {
+    r = await api("/api/translate?name=" + encodeURIComponent(file.name) +
+                  "&mode=" + encodeURIComponent(outputMode), {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: await file.arrayBuffer(),
@@ -361,6 +376,19 @@ document.addEventListener("drop", (e) => {
 
 $("startBtn").addEventListener("click", () => { if (pendingFile) startTranslate(pendingFile); });
 $("confirmOther").addEventListener("click", () => $("fileInput").click());
+for (const btn of document.querySelectorAll(".seg-btn[data-mode]")) {
+  btn.addEventListener("click", () => {
+    const next = btn.dataset.mode === "translated" ? "translated" : "bilingual";
+    if (next === outputMode) return;
+    outputMode = next;
+    renderOutputMode();
+    api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ output_mode: outputMode }),
+    }).catch(() => {});
+  });
+}
 async function openSettings() {
   $("saveMsg").textContent = "";
   await loadConfig();

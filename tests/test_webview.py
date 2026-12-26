@@ -27,7 +27,7 @@ from fixtures import make_tricky
 # 只測「視窗 → 伺服器」這段，不要真的去打翻譯服務
 started = []
 def fake_job(jid, src, cfg):
-    started.append(src)
+    started.append((src, cfg.get("output_mode")))
     S._update(jid, state="done", stage="完成", percent=100.0)
 S.run_epub_job = fake_job
 started_pdf = []
@@ -35,6 +35,11 @@ def fake_pdf_job(jid, src, cfg):
     started_pdf.append(src)
     S._update(jid, state="done", stage="完成", percent=100.0)
 S.run_pdf_job = fake_pdf_job
+started_html = []
+def fake_html_job(jid, src, cfg):
+    started_html.append(src)
+    S._update(jid, state="done", stage="完成", percent=100.0)
+S.run_html_job = fake_html_job
 
 fails = []
 def check(label, ok, detail=""):
@@ -119,7 +124,18 @@ check(".txt → 400 並說明支援的格式", r.get("s") == 400 and "pdf" in js
 r = run_js("return JSON.stringify({accept: document.getElementById('fileInput').accept, "
            "text: document.querySelector('.dz-main').textContent})")
 check("選檔接受 .pdf", ".pdf" in r.get("accept", ""), str(r))
-check("拖放區文字提到 PDF", "PDF" in r.get("text", ""), str(r))
+check("選檔接受 .html", ".html" in r.get("accept", ""), str(r))
+check("拖放區文字提到 PDF 與 HTML", "PDF" in r.get("text", "") and "HTML" in r.get("text", ""), str(r))
+
+r = run_js("""
+  const bin = new TextEncoder().encode('<h1>Hello</h1><p>World.</p>');
+  const x = await api('/api/translate?name=' + encodeURIComponent('頁面.html'),
+    {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: bin});
+  return JSON.stringify({s: x.status});
+""")
+check("POST .html → 200", r.get("s") == 200, str(r))
+pump(lambda: bool(started_html), 5)
+check("交給 HTML 流程", bool(started_html) and started_html[0].name == "頁面.html", str(started_html))
 
 print("6. 翻譯服務提醒；選好檔案不立刻翻，按「開始翻譯」才送出")
 def ui():
@@ -174,13 +190,16 @@ u = ui()
 check("首頁提醒列也換成 API（計費標示）", (u.get("bar") or "").startswith("API・Grok") and u.get("barPaid"), str(u))
 set_cfg(service="google-free")
 
-# 再選一次檔案 → 按開始 → 才送出
+# 再選一次檔案 → 切換成「僅譯文」 → 按開始 → 才送出並帶出 translated 模式
 run_js("""selectFile(new File([new Uint8Array([80,75,3,4])], '按了才翻.epub')); return '{}'""")
+ui()
+run_js("""document.querySelector('.seg-btn[data-mode="translated"]').click(); return '{}'""")
 ui()
 run_js("document.getElementById('startBtn').click(); return '{}'")
 pump(lambda: len(started) > n_epub, 5)
-check("按「開始翻譯」後才送出", len(started) == n_epub + 1 and started[-1].name == "按了才翻.epub",
-      str([p.name for p in started[n_epub:]]))
+check("按「開始翻譯」後才送出", len(started) == n_epub + 1 and started[-1][0].name == "按了才翻.epub",
+      str([p[0].name for p in started[n_epub:]]))
+check("切換「僅譯文」後工作收到 output_mode=translated", started[-1][1] == "translated", str(started[-1]))
 u = ui()
 check("翻譯中顯示使用的服務", "Google 翻譯" in u.get("jobSvc", ""), str(u))
 

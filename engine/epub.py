@@ -154,11 +154,12 @@ class EpubTranslator:
 
     def __init__(self, backend, batch_size: int = 20,
                  progress=None, should_stop=None, sleep=None,
-                 rate_limit_waits=None):
+                 rate_limit_waits=None, output_mode: str = "bilingual"):
         self.backend = backend
         # 設定頁可調的等待階梯（秒）；沒給就用預設
         self.rate_limit_waits = tuple(rate_limit_waits or self.RATE_LIMIT_WAITS)
         self.batch_size = batch_size
+        self.output_mode = "translated" if output_mode == "translated" else "bilingual"
         self.progress = progress or (lambda **kw: None)
         self.should_stop = should_stop or (lambda: False)
         self._sleep = sleep or time.sleep      # 測試可注入，不必真的等
@@ -290,7 +291,8 @@ class EpubTranslator:
                 raise EpubError(
                     "沒有任何段落翻譯成功。請到設定頁檢查翻譯服務與金鑰。"
                 )
-            self._inject_css(work, targets)
+            if self.output_mode != "translated":
+                self._inject_css(work, targets)
             self._repack(work, dst)
             return self.stats
         finally:
@@ -381,24 +383,40 @@ class EpubTranslator:
                           total=len(texts), name=path.name)
 
         nsmap_xhtml = "{http://www.w3.org/1999/xhtml}"
+        only_tr = self.output_mode == "translated"
         for el, orig, tr in zip(blocks, texts, translated):
             if not tr:
                 self.stats.failed_blocks += 1
                 continue
             if tr.strip() == orig.strip():
                 continue
-            tag = _localname(el.tag)
-            ns = nsmap_xhtml if el.tag.startswith("{http") else ""
-            if tag in INSIDE_TAGS:
-                # 插在元素內部：表格不會多一欄、清單不會多一項
-                node = etree.SubElement(el, ns + "div")
+            if only_tr:
+                # 僅譯文模式：保留圖片等媒體子元素，以譯文取代原文文字
+                keep = [c for c in list(el)
+                        if isinstance(c.tag, str) and _localname(c.tag) in ("img", "svg", "math")]
+                for c in list(el):
+                    if c not in keep:
+                        el.remove(c)
+                if keep:
+                    el.text = None
+                    for c in keep[:-1]:
+                        c.tail = None
+                    keep[-1].tail = tr
+                else:
+                    el.text = tr
             else:
-                # 標題用 p，避免多出一個目錄層級
-                out_tag = "p" if tag in HEADING_TAGS else tag
-                node = etree.Element(ns + out_tag)
-                el.addnext(node)
-            node.set("class", "dt-translated")
-            node.text = tr
+                tag = _localname(el.tag)
+                ns = nsmap_xhtml if el.tag.startswith("{http") else ""
+                if tag in INSIDE_TAGS:
+                    # 插在元素內部：表格不會多一欄、清單不會多一項
+                    node = etree.SubElement(el, ns + "div")
+                else:
+                    # 標題用 p，避免多出一個目錄層級
+                    out_tag = "p" if tag in HEADING_TAGS else tag
+                    node = etree.Element(ns + out_tag)
+                    el.addnext(node)
+                node.set("class", "dt-translated")
+                node.text = tr
             self.stats.blocks += 1
             self.stats.chars += len(orig)
 

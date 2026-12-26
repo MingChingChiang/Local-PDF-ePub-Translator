@@ -94,5 +94,5 @@ codesign --force --deep -s - "$APP"
 codesign --verify --deep --strict "$APP"
 
 echo
-echo "==> 已建立：$APP（$(du -sh "$APP" | cut -f1)）"
+echo "==> 已建立：${APP}（$(du -sh "$APP" | cut -f1)）"
 echo "    安裝：ditto \"$APP\" \"/Applications/$NAME.app\""
